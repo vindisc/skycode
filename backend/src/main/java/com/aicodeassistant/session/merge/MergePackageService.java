@@ -654,7 +654,7 @@ public class MergePackageService {
             if (any) gap(source,"legacy_history:checkpoint 可能已经裁剪，缺失历史无法恢复",false);
             else {
                 JsonNode metadata=sessionInfo(source).metadata();
-                if(metadata.has("parent_session_id") || "subagent".equals(metadata.path("type").asText()))
+                if(com.aicodeassistant.session.SessionKinds.isInternalSession(jdbc, source) || metadata.has("parent_session_id"))
                     gap(source,"legacy_history:子任务未保存 checkpoint，未持久化的过程无法恢复",false);
             }
         }

@@ -42,6 +42,7 @@ final class MergeFixture {
         new V024_CreateSessionMerges(jdbc).execute();
         new V025_AddSessionPermissionMode(jdbc).execute();
         new V026_ExtendSessionMerges(jdbc).execute();
+        new V030_AddSessionKind(jdbc).execute();
         var sqlite = mock(SqliteConfig.class);
         doAnswer(invocation -> { ((Runnable) invocation.getArgument(1)).run(); return null; })
                 .when(sqlite).executeWriteVoid(any(), any());

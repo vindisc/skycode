@@ -40,7 +40,8 @@ class SessionManagerRenameTest {
                 CREATE TABLE sessions (
                     id TEXT PRIMARY KEY, title TEXT, model TEXT NOT NULL, working_dir TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'active', total_cost_usd REAL DEFAULT 0.0,
-                    metadata_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
+                    metadata_json TEXT, session_kind TEXT NOT NULL DEFAULT 'normal',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
                 """);
         jdbc.execute("""
                 CREATE TABLE messages (

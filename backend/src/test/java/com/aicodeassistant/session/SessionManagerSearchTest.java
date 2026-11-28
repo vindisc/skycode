@@ -41,7 +41,8 @@ class SessionManagerSearchTest {
                 CREATE TABLE sessions (
                     id TEXT PRIMARY KEY, title TEXT, model TEXT NOT NULL, working_dir TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'active', total_cost_usd REAL DEFAULT 0.0,
-                    metadata_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
+                    metadata_json TEXT, session_kind TEXT NOT NULL DEFAULT 'normal',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL)
                 """);
         jdbc.execute("""
                 CREATE TABLE messages (
@@ -146,6 +147,8 @@ class SessionManagerSearchTest {
         insertSession("s1", "登录页修复", "2026-08-12T01:00:00Z");
         insertSession("sub-x", "登录页子代理",
                 "{\"type\":\"subagent\",\"parent_session_id\":\"s1\"}", "2026-08-12T02:00:00Z");
+        // V030 起以 session_kind 列为准（registerSubAgentSession 写入；迁移回填历史行）
+        jdbc.update("UPDATE sessions SET session_kind = 'subagent' WHERE id = 'sub-x'");
 
         SessionPage page = sessionManager.listSessionsPaginated(true, null, 20, "登录页");
 

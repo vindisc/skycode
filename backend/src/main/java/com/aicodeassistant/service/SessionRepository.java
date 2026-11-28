@@ -85,7 +85,7 @@ public class SessionRepository {
                      ORDER BY m.seq_num ASC LIMIT 1) AS first_user_content,
                     (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
                 FROM sessions s
-                WHERE (s.metadata_json IS NULL OR s.metadata_json NOT LIKE '%"type":"subagent"%')
+                WHERE (s.session_kind = 'normal')
                 ORDER BY s.updated_at DESC LIMIT ?
                 """,
                 summaryRowMapper,

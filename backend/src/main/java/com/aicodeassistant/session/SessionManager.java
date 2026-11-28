@@ -91,10 +91,28 @@ public class SessionManager {
         String metadataJson = String.format(
                 "{\"type\":\"subagent\",\"parent_session_id\":\"%s\"}", parentSessionId);
         jdbcTemplate.update(
-                "INSERT OR IGNORE INTO sessions (id, model, working_dir, status, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                sessionId, "subagent", workingDir, "active", metadataJson, now, now
+                "INSERT OR IGNORE INTO sessions (id, model, working_dir, status, metadata_json, session_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                sessionId, "subagent", workingDir, "active", metadataJson, SessionKinds.SUBAGENT, now, now
         );
         log.debug("Registered sub-agent session: {} (parent={})", sessionId, parentSessionId);
+    }
+
+    /**
+     * 注册开发任务内部执行会话 — session_kind=devtask。
+     * <p>
+     * 与 {@link #registerSubAgentSession} 同为纯 DB 写：不触发 hook、不改进程级当前会话。
+     * 权限模式取任务设置（默认 DEFAULT），AuthorizationService 读根会话行即可生效。
+     */
+    public void registerDevTaskSession(String sessionId, String workingDir, PermissionMode mode,
+                                       String metadataJson) {
+        Objects.requireNonNull(mode, "mode");
+        String now = Instant.now().toString();
+        jdbcTemplate.update(
+                "INSERT OR IGNORE INTO sessions (id, model, working_dir, title, status, permission_mode, metadata_json, session_kind, created_at, updated_at) "
+                        + "VALUES (?, 'devtask', ?, NULL, 'active', ?, ?, ?, ?, ?)",
+                sessionId, workingDir, mode.name(), metadataJson, SessionKinds.DEVTASK, now, now
+        );
+        log.debug("Registered dev-task session: {} (kind=devtask, mode={})", sessionId, mode);
     }
 
     /**
@@ -241,9 +259,22 @@ public class SessionManager {
     // ───── 加载会话 ─────
 
     /**
-     * 加载完整会话数据（含消息历史）。
+     * 加载完整会话数据（含消息历史）— 统一外部访问入口。
+     * <p>
+     * 内部会话（子代理 / 开发任务执行会话，session_kind != 'normal'）一律视为不存在：
+     * 会话绑定、续聊、改名、删除、Run/Interaction 按 ID 访问等都经过这里，
+     * 内部组件（执行适配器、SubAgent 取父会话）应使用 {@link #loadInternalSession(String)}。
      */
     public Optional<SessionData> loadSession(String sessionId) {
+        if (isInternalSessionRow(sessionId)) {
+            log.debug("Rejected external load of internal session: {}", sessionId);
+            return Optional.empty();
+        }
+        return loadInternalSession(sessionId);
+    }
+
+    /** 不做可见性过滤的内部加载，仅供后端内部组件使用；禁止把结果暴露给 API。 */
+    public Optional<SessionData> loadInternalSession(String sessionId) {
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
                 "SELECT * FROM sessions WHERE id = ?", sessionId
         );
@@ -286,6 +317,13 @@ public class SessionManager {
                 Instant.parse((String) row.get("created_at")),
                 Instant.parse((String) row.get("updated_at"))
         ));
+    }
+
+    /**
+     * 会话行是否为内部会话。迁移前的手工 schema（无 session_kind 列）视为普通会话。
+     */
+    private boolean isInternalSessionRow(String sessionId) {
+        return SessionKinds.isInternalSession(jdbcTemplate, sessionId);
     }
 
     // ───── 保存会话 ─────
@@ -614,7 +652,7 @@ public class SessionManager {
                      ORDER BY m.seq_num ASC LIMIT 1) AS first_user_content,
                     (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
                 FROM sessions s
-                WHERE (s.metadata_json IS NULL OR s.metadata_json NOT LIKE '%"type":"subagent"%')
+                WHERE """ + SessionKinds.ONLY_NORMAL_SQL + """
                 ORDER BY s.updated_at DESC LIMIT ?
                 """,
                 summaryMapper, limit
@@ -674,7 +712,7 @@ public class SessionManager {
                          ORDER BY m.seq_num ASC LIMIT 1) AS first_user_content,
                         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
                     FROM sessions s
-                    WHERE (s.metadata_json IS NULL OR s.metadata_json NOT LIKE '%"type":"subagent"%')
+                    WHERE """ + SessionKinds.ONLY_NORMAL_SQL + """
                     """ + searchCondition + """
                     ORDER BY s.updated_at DESC LIMIT ?
                     """;
@@ -699,7 +737,7 @@ public class SessionManager {
                         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) AS message_count
                     FROM sessions s
                     WHERE s.updated_at < ?
-                      AND (s.metadata_json IS NULL OR s.metadata_json NOT LIKE '%"type":"subagent"%')
+                      AND """ + SessionKinds.ONLY_NORMAL_SQL + """
                     """ + searchCondition + """
                     ORDER BY s.updated_at DESC LIMIT ?
                     """;

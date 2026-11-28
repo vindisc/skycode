@@ -96,7 +96,7 @@ public class SessionMergeService {
         try {
             for(String source:request.sourceSessionIds()) {
                 var info=sourceInfo(source);
-                if(info.metadata().has("parent_session_id") || "subagent".equals(info.metadata().path("type").asText())) throw bad("只能选择普通会话");
+                if(com.aicodeassistant.session.SessionKinds.isInternalSession(jdbc, source) || info.metadata().has("parent_session_id")) throw bad("只能选择普通会话");
             }
             var primary=sourceInfo(request.primarySessionId());
             String directory=workspaces.requireCurrentBinding(primary.workingDir()).toString();
