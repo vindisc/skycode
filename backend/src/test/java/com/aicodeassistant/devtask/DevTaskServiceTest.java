@@ -1,0 +1,376 @@
+package com.aicodeassistant.devtask;
+
+import com.aicodeassistant.config.database.DatabaseResolver;
+import com.aicodeassistant.config.database.SqliteConfig;
+import com.aicodeassistant.config.database.V031_CreateDevTaskSchema;
+import com.aicodeassistant.devtask.DevTask.Kind;
+import com.aicodeassistant.devtask.DevTaskApproval.Type;
+import com.aicodeassistant.devtask.DevTaskStage.StageKey;
+import com.aicodeassistant.devtask.DevTaskStage.Status;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * 开发任务状态机（真实 SQLite 内存外库）：
+ * 创建模板 → 关联工作区 → 阶段启动/审批推进 → 测试修复循环 → 完成取消归档。
+ */
+@Tag("smoke")
+class DevTaskServiceTest {
+
+    @TempDir
+    Path temp;
+    private SqliteConfig sqlite;
+    private JdbcTemplate jdbc;
+    private DevTaskService service;
+    private DevTaskWorkspaceService workspaces;
+    private DevTaskExecutionService execution;
+
+    @AfterEach
+    void close() {
+        if (sqlite != null) sqlite.destroy();
+    }
+
+    @BeforeEach
+    void setUp() {
+        DatabaseResolver resolver = new DatabaseResolver("", temp.toString());
+        sqlite = new SqliteConfig(resolver);
+        var dataSource = sqlite.getProjectDataSource(Path.of("ignored"));
+        jdbc = new JdbcTemplate(dataSource);
+        new V031_CreateDevTaskSchema(jdbc).execute();
+
+        ObjectMapper mapper = new ObjectMapper();
+        workspaces = mock(DevTaskWorkspaceService.class);
+        execution = mock(DevTaskExecutionService.class);
+        var runLinks = new DevTaskRunLinkRepository(jdbc);
+        service = new DevTaskService(jdbc, sqlite, resolver,
+                new DataSourceTransactionManager(dataSource), mapper,
+                mock(ApplicationEventPublisher.class),
+                new DevTaskRepository(jdbc), new DevTaskStageRepository(jdbc),
+                new DevTaskApprovalRepository(jdbc), new DevTaskEventRepository(jdbc),
+                new DevTaskArtifactRepository(jdbc), runLinks,
+                workspaces, execution);
+        // launch 桩：记录链接行 + 返回未完成的 future（完成由测试直接调 handleStageOutcome 模拟）
+        when(execution.launch(any(), any())).thenAnswer(inv -> {
+            DevTaskStage st = inv.getArgument(1);
+            DevTaskRunLink link = runLinks.insert(st.taskId(), st.id(), st.attemptCount(),
+                    "sess-mock-" + st.id(), "run-mock-" + st.id());
+            return new DevTaskExecutionService.StageExecution(link, new CompletableFuture<>());
+        });
+    }
+
+    private DevTask createReadyTask() {
+        DevTask task = service.createTask("修复登录超时", Kind.DEFECT, "登录 60 秒即超时", null, null,
+                null, null, "tester");
+        when(workspaces.associate(any(), any(), any())).thenReturn(
+                new DevTaskWorkspaceService.Association("/tmp/workspace", "p1", true, "已登记"));
+        return service.associateWorkspace(task.id(), "/tmp/workspace", null, "tester", null);
+    }
+
+    private StageRunOutcome successOutcome(String stageId, int attempt, String structured) {
+        return new StageRunOutcome(stageId, attempt, true,
+                StageRunOutcome.ExitKind.MODEL_FINISHED, "end_turn", null,
+                "结论文本", structured, "进度摘要", 100, 0.01, 2);
+    }
+
+    // ───── 创建 / 关联 / 启动 ─────
+
+    @Test
+    void createTaskInitializesSixStageTemplateAndDraftStatus() {
+        DevTask task = service.createTask("标题", Kind.REQUIREMENT, "需求正文", null, null, null, null, "u");
+        assertThat(task.status()).isEqualTo(DevTask.Status.DRAFT);
+        List<DevTaskStage> stages = service.stagesOf(task.id());
+        assertThat(stages).hasSize(6);
+        assertThat(stages).allSatisfy(s -> assertThat(s.status()).isEqualTo(Status.PENDING));
+        assertThat(stages.get(0).stageKey()).isEqualTo(StageKey.REQUIREMENT);
+        assertThat(stages.get(5).stageKey()).isEqualTo(StageKey.ACCEPTANCE);
+        // 首期默认审批策略：设计/测试方案/验收人工
+        assertThat(service.stagesOf(task.id()))
+                .extracting(DevTaskStage::approvalPolicy)
+                .containsExactly(
+                        DevTaskStage.ApprovalPolicy.AUTO, DevTaskStage.ApprovalPolicy.MANUAL,
+                        DevTaskStage.ApprovalPolicy.AUTO, DevTaskStage.ApprovalPolicy.MANUAL,
+                        DevTaskStage.ApprovalPolicy.AUTO, DevTaskStage.ApprovalPolicy.MANUAL);
+        assertThat(service.eventsAfter(task.id(), 0, 50))
+                .extracting(DevTaskEvent::type).contains("task_created");
+    }
+
+    @Test
+    void startStageWithoutWorkspaceIsRejected() {
+        DevTask task = service.createTask("标题", Kind.REQUIREMENT, null, null, null, null, null, "u");
+        assertThatThrownBy(() -> service.startStage(task.id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_WORKSPACE_REQUIRED");
+    }
+
+    @Test
+    void startStageRunsAndRequirementAutoPasses() {
+        DevTask task = createReadyTask();
+        assertThat(task.status()).isEqualTo(DevTask.Status.READY);
+
+        DevTaskStage launched = service.startStage(task.id(), "u");
+        assertThat(launched.stageKey()).isEqualTo(StageKey.REQUIREMENT);
+        assertThat(launched.status()).isEqualTo(Status.RUNNING);
+        assertThat(launched.attemptCount()).isEqualTo(1);
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.IN_PROGRESS);
+
+        // 并发重复启动被拒绝
+        assertThatThrownBy(() -> service.startStage(task.id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_RUNNING");
+
+        // 执行完成（AUTO 策略 → 直接 passed，进入下一阶段）
+        service.handleStageOutcome(successOutcome(launched.id(), 1, null));
+        assertThat(service.requireStage(launched.id()).status()).isEqualTo(Status.PASSED);
+        assertThat(service.requireTask(task.id()).currentStageKey()).isEqualTo("design");
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.IN_PROGRESS);
+    }
+
+    // ───── 人工审批流（设计阶段） ─────
+
+    @Test
+    void designStageWaitsApprovalAndApproveAdvances() {
+        DevTask task = createReadyTask();
+        passThroughRequirement(task.id());
+
+        DevTaskStage design = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(design.id(), 1, null));
+        assertThat(service.requireStage(design.id()).status()).isEqualTo(Status.WAITING_APPROVAL);
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.WAITING_APPROVAL);
+        assertThat(service.approvalsOf(task.id()))
+                .anySatisfy(a -> assertThat(a.type()).isEqualTo(Type.STAGE_RESULT));
+
+        DevTaskApproval approval = service.approvalsOf(task.id()).stream()
+                .filter(a -> a.type() == Type.STAGE_RESULT).findFirst().orElseThrow();
+        service.decideApproval(task.id(), approval.id(), true, "方案OK", null, "reviewer");
+        assertThat(service.requireStage(design.id()).status()).isEqualTo(Status.PASSED);
+        assertThat(service.requireTask(task.id()).currentStageKey()).isEqualTo("implementation");
+
+        // 幂等：重复决定返回现态，不重复推进
+        DevTaskApproval again = service.decideApproval(task.id(), approval.id(), true, "再点一次", null, "reviewer");
+        assertThat(again.status()).isEqualTo(DevTaskApproval.Status.APPROVED);
+        // stage_passed 共 2 次：requirement 自动通过 + design 审批通过；重复决定不再新增
+        assertThat(service.eventsAfter(task.id(), 0, 100))
+                .extracting(DevTaskEvent::type)
+                .filteredOn(t -> t.equals("stage_passed")).hasSize(2);
+    }
+
+    @Test
+    void rejectingDesignBlocksStageForRework() {
+        DevTask task = createReadyTask();
+        passThroughRequirement(task.id());
+        DevTaskStage design = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(design.id(), 1, null));
+        DevTaskApproval approval = service.approvalsOf(task.id()).stream()
+                .filter(a -> a.type() == Type.STAGE_RESULT).findFirst().orElseThrow();
+
+        service.decideApproval(task.id(), approval.id(), false, "方案不考虑数据迁移", null, "reviewer");
+        assertThat(service.requireStage(design.id()).status()).isEqualTo(Status.BLOCKED);
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.BLOCKED);
+
+        // 驳回后可重试本阶段
+        DevTaskStage retry = service.retryStage(task.id(), design.id(), "reviewer");
+        assertThat(retry.status()).isEqualTo(Status.RUNNING);
+        assertThat(retry.attemptCount()).isEqualTo(2);
+    }
+
+    // ───── 测试修复循环（跨 Run 计数） ─────
+
+    @Test
+    void testExecutionRepairLoopCountsAcrossRunsAndEscalatesToHuman() {
+        DevTask task = createReadyTask();
+        passThroughRequirement(task.id());
+        passThroughDesign(task.id());
+        passThroughImplementation(task.id());
+        passThroughTestPlan(task.id());
+
+        String failJson = "{\"stage\":\"test_execution\",\"verdict\":\"fail\",\"summary\":\"2 个用例失败\"}";
+
+        // 第 1、2 轮失败 → failed（可重试）
+        DevTaskStage te = service.startStage(task.id(), "u");
+        assertThat(te.stageKey()).isEqualTo(StageKey.TEST_EXECUTION);
+        service.handleStageOutcome(successOutcome(te.id(), 1, failJson));
+        assertThat(service.requireStage(te.id()).status()).isEqualTo(Status.FAILED);
+        assertThat(service.requireStage(te.id()).repairRound()).isEqualTo(1);
+
+        service.retryStage(task.id(), te.id(), "u");
+        service.handleStageOutcome(successOutcome(te.id(), 2, failJson));
+        assertThat(service.requireStage(te.id()).repairRound()).isEqualTo(2);
+
+        // 第 3 轮（达到上限）→ waiting_approval + REPAIR_LIMIT 审批
+        service.retryStage(task.id(), te.id(), "u");
+        service.handleStageOutcome(successOutcome(te.id(), 3, failJson));
+        assertThat(service.requireStage(te.id()).status()).isEqualTo(Status.WAITING_APPROVAL);
+        assertThat(service.approvalsOf(task.id()))
+                .anySatisfy(a -> assertThat(a.type()).isEqualTo(Type.REPAIR_LIMIT));
+
+        // 轮数耗尽后直接 retry 被拒
+        assertThatThrownBy(() -> service.retryStage(task.id(), te.id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_REPAIR_LIMIT");
+
+        // 人工确认接受遗留失败 → TEST_EXCEPTION + COMPLETION 审批 → 任务完成
+        DevTaskApproval repair = service.approvalsOf(task.id()).stream()
+                .filter(a -> a.type() == Type.REPAIR_LIMIT).findFirst().orElseThrow();
+        service.decideApproval(task.id(), repair.id(), true, "遗留失败与本次改动无关", null, "reviewer");
+        DevTaskApproval completion = service.approvalsOf(task.id()).stream()
+                .filter(a -> a.type() == Type.COMPLETION && a.pending()).findFirst().orElseThrow();
+        service.decideApproval(task.id(), completion.id(), true, "接受例外并完成", null, "reviewer");
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.COMPLETED);
+    }
+
+    @Test
+    void repairLimitRejectGrantsOneMoreRound() {
+        DevTask task = createReadyTask();
+        passAllBeforeTestExecution(task.id());
+        String failJson = "{\"stage\":\"test_execution\",\"verdict\":\"fail\"}";
+
+        DevTaskStage te = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(te.id(), 1, failJson));
+        service.retryStage(task.id(), te.id(), "u");
+        service.handleStageOutcome(successOutcome(te.id(), 2, failJson));
+        service.retryStage(task.id(), te.id(), "u");
+        service.handleStageOutcome(successOutcome(te.id(), 3, failJson));
+
+        DevTaskApproval repair = service.approvalsOf(task.id()).stream()
+                .filter(a -> a.type() == Type.REPAIR_LIMIT).findFirst().orElseThrow();
+        service.decideApproval(task.id(), repair.id(), false, "再修一轮", null, "reviewer");
+        // 驳回 = 人工授权追加一轮：repair_round 减 1，阶段转 failed 可重试
+        assertThat(service.requireStage(te.id()).repairRound()).isEqualTo(2);
+        assertThat(service.requireStage(te.id()).status()).isEqualTo(Status.FAILED);
+        service.retryStage(task.id(), te.id(), "u");
+        assertThat(service.requireStage(te.id()).status()).isEqualTo(Status.RUNNING);
+    }
+
+    @Test
+    void passingTestsCompleteThroughAcceptanceApproval() {
+        DevTask task = createReadyTask();
+        passAllBeforeTestExecution(task.id());
+        String passJson = "{\"stage\":\"test_execution\",\"verdict\":\"pass\",\"summary\":\"全部通过\"}";
+
+        DevTaskStage te = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(te.id(), 1, passJson));
+        assertThat(service.requireStage(te.id()).status()).isEqualTo(Status.PASSED);
+        assertThat(service.requireTask(task.id()).currentStageKey()).isEqualTo("acceptance");
+
+        // 验收（AUTO 策略不可能：验收恒为 MANUAL）→ waiting_approval + COMPLETION
+        service.startStage(task.id(), "u");
+        DevTaskStage acceptance = service.stagesOf(task.id()).stream()
+                .filter(s -> s.stageKey() == StageKey.ACCEPTANCE).findFirst().orElseThrow();
+        service.handleStageOutcome(successOutcome(acceptance.id(), 1, null));
+        DevTaskApproval completion = service.approvalsOf(task.id()).stream()
+                .filter(a -> a.type() == Type.COMPLETION && a.pending()).findFirst().orElseThrow();
+        service.decideApproval(task.id(), completion.id(), true, null, null, "reviewer");
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.COMPLETED);
+        assertThat(service.requireTask(task.id()).completedAt()).isNotNull();
+    }
+
+    // ───── 跳过 / 发言 / 取消 / 归档 ─────
+
+    @Test
+    void skipRequiresReasonAndRecordsAudit() {
+        DevTask task = createReadyTask();
+        DevTaskStage requirement = service.stagesOf(task.id()).stream()
+                .filter(s -> s.stageKey() == StageKey.REQUIREMENT).findFirst().orElseThrow();
+
+        assertThatThrownBy(() -> service.skipStage(task.id(), requirement.id(), "  ", "u", null))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_SKIP_REASON_REQUIRED");
+
+        service.skipStage(task.id(), requirement.id(), "需求已口头确认", "u", null);
+        assertThat(service.requireStage(requirement.id()).status()).isEqualTo(Status.SKIPPED);
+        assertThat(service.eventsAfter(task.id(), 0, 50))
+                .extracting(DevTaskEvent::type).contains("stage_skipped");
+        assertThat(service.requireTask(task.id()).currentStageKey()).isEqualTo("design");
+    }
+
+    @Test
+    void userMessageRejectedWhileStageRunning() {
+        DevTask task = createReadyTask();
+        service.startStage(task.id(), "u");
+        assertThatThrownBy(() -> service.addUserMessage(task.id(), "补充一下", "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_RUNNING");
+    }
+
+    @Test
+    void userMessageAcceptedWithoutActiveRun() {
+        DevTask task = createReadyTask();
+        DevTaskEvent event = service.addUserMessage(task.id(), "补充：必须兼容旧版本", "u");
+        assertThat(event.type()).isEqualTo("user_message");
+        assertThat(event.payloadJson()).contains("兼容旧版本");
+    }
+
+    @Test
+    void cancelTaskBlocksRunningStageAndCancelsApprovals() {
+        DevTask task = createReadyTask();
+        service.startStage(task.id(), "u");
+        service.cancelTask(task.id(), "u");
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.CANCELLED);
+        assertThat(service.stagesOf(task.id()))
+                .filteredOn(s -> s.status() == Status.RUNNING).isEmpty();
+        assertThatThrownBy(() -> service.addUserMessage(task.id(), "后续", "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_TERMINAL");
+    }
+
+    @Test
+    void archiveRejectedWhileStageRunning() {
+        DevTask task = createReadyTask();
+        service.startStage(task.id(), "u");
+        assertThatThrownBy(() -> service.archiveTask(task.id(), null))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_RUNNING");
+    }
+
+    // ───── 快进夹具 ─────
+
+    private void passThroughRequirement(String taskId) {
+        DevTaskStage stage = service.startStage(taskId, "fixture");
+        service.handleStageOutcome(successOutcome(stage.id(), 1, null));
+    }
+
+    private void passThroughDesign(String taskId) {
+        DevTaskStage stage = service.startStage(taskId, "fixture");
+        service.handleStageOutcome(successOutcome(stage.id(), 1, null));
+        DevTaskApproval approval = service.approvalsOf(taskId).stream()
+                .filter(a -> a.type() == Type.STAGE_RESULT && a.pending()).findFirst().orElseThrow();
+        service.decideApproval(taskId, approval.id(), true, null, null, "fixture");
+    }
+
+    private void passThroughImplementation(String taskId) {
+        DevTaskStage stage = service.startStage(taskId, "fixture");
+        service.handleStageOutcome(successOutcome(stage.id(), 1, null));
+    }
+
+    private void passThroughTestPlan(String taskId) {
+        DevTaskStage stage = service.startStage(taskId, "fixture");
+        service.handleStageOutcome(successOutcome(stage.id(), 1, null));
+        DevTaskApproval approval = service.approvalsOf(taskId).stream()
+                .filter(a -> a.type() == Type.STAGE_RESULT && a.pending()).findFirst().orElseThrow();
+        service.decideApproval(taskId, approval.id(), true, null, null, "fixture");
+    }
+
+    private void passAllBeforeTestExecution(String taskId) {
+        passThroughRequirement(taskId);
+        passThroughDesign(taskId);
+        passThroughImplementation(taskId);
+        passThroughTestPlan(taskId);
+    }
+}

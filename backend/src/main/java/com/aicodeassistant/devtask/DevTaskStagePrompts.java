@@ -1,0 +1,122 @@
+package com.aicodeassistant.devtask;
+
+import com.aicodeassistant.devtask.DevTaskStage.StageKey;
+
+import java.util.StringJoiner;
+
+/**
+ * 首期阶段指令模板（单次 Run 输入的用户消息部分）。
+ * 上下文分层：任务持久上下文（需求/地图/上游产物/用户补充）+ 本阶段指令 + 重试摘要，
+ * 不做跨 Run 对话累积。
+ */
+public final class DevTaskStagePrompts {
+
+    private DevTaskStagePrompts() {
+    }
+
+    public static String stageTitle(StageKey key) {
+        return switch (key) {
+            case REQUIREMENT -> "需求分析";
+            case DESIGN -> "技术方案";
+            case IMPLEMENTATION -> "编码实现";
+            case TEST_PLAN -> "测试方案";
+            case TEST_EXECUTION -> "测试执行";
+            case ACCEPTANCE -> "人工验收汇总";
+        };
+    }
+
+    public static String stageInstruction(StageKey key) {
+        return switch (key) {
+            case REQUIREMENT -> """
+                    请理解以上需求/缺陷描述，阅读工作区代码，产出：
+                    1) 需求摘要（一句话目标 + 验收条件清单）；
+                    2) 影响范围（可能涉及的模块/文件，给出路径证据）；
+                    3) 疑问与风险清单；
+                    4) 工作区地图确认：核对上方地图与实际文件，指出过时或缺失项。
+                    不要修改任何文件。""";
+            case DESIGN -> """
+                    请基于已确认的需求摘要，产出实现方案：
+                    1) 方案概述与关键决策（含理由与备选）；
+                    2) 文件/模块级变更清单（新增/修改/删除，给出路径）；
+                    3) 风险与回退思路；
+                    4) 验证策略（哪些测试/命令能证明改动生效）。
+                    本阶段不要修改文件。""";
+            case IMPLEMENTATION -> """
+                    请按已确认的需求与方案实施代码变更：
+                    1) 只做与任务相关的最小改动；
+                    2) 遵循工作区既有代码风格与构建体系；
+                    3) 结束时给出变更摘要（改了什么、为什么、涉及文件）。
+                    不要运行完整测试套件（测试执行由后续阶段负责）；可以做语法级自查。""";
+            case TEST_PLAN -> """
+                    请根据需求与变更摘要产出测试方案：
+                    1) 测试点清单（覆盖正常路径、边界、回归风险）；
+                    2) 每个测试点对应的验证方式（现有测试/新增测试/手动命令）；
+                    3) 执行环境与命令（工作目录、命令、预期输出）；
+                    4) 明确无法覆盖的部分。本阶段不要执行测试。""";
+            case TEST_EXECUTION -> """
+                    请按测试方案执行可用的测试/验证命令：
+                    1) 逐项执行并记录：命令、工作目录、退出码、关键输出；
+                    2) 汇总通过项/失败项/未执行项；
+                    3) 失败项给出归因建议（本次改动引入 / 既有问题 / 环境问题），附证据；
+                    4) 如存在失败且可修复，给出修复计划（仅计划，除非判定修复属于本次改动范围内的明确缺陷，可直接修复后复测）。
+                    归因建议不能作为豁免依据，最终由人工判断。""";
+            case ACCEPTANCE -> """
+                    请汇总整个任务的完成情况，产出验收材料：
+                    1) 通过项（引用测试证据）；
+                    2) 失败项与例外处置建议（归因、影响、处置选项：接受/另建缺陷/延期）；
+                    3) 未覆盖项与遗留问题；
+                    4) 明确的完成建议。这是人工验收的依据，请如实呈现，不夸大覆盖。""";
+        };
+    }
+
+    /** 输出契约：最终回复需以 DEVTASK_RESULT 行收尾，供任务域结构化解析。 */
+    public static String outputContract(StageKey key) {
+        String base = """
+                输出要求：回复用中文 Markdown。最后一行必须是如下格式（JSON 单行）：
+                DEVTASK_RESULT: {"stage":"%s","verdict":"done","summary":"一句话结论"}
+                """.formatted(key.dbValue());
+        if (key == StageKey.TEST_EXECUTION) {
+            base = """
+                    输出要求：回复用中文 Markdown。最后一行必须是如下格式（JSON 单行）：
+                    DEVTASK_RESULT: {"stage":"test_execution","verdict":"pass或fail","summary":"一句话结论","failures":[{"name":"失败项","attribution":"本次改动|既有问题|环境问题","evidence":"关键证据"}],"repairPlan":"可省略"}
+                    verdict 取值：全部通过=pass；存在任何未通过项（含未执行导致无法证明）=fail。""";
+        }
+        return base;
+    }
+
+    /** 组装单次 Run 的用户消息。 */
+    public static String buildRunInput(DevTask task, StageKey stageKey, int attempt, int repairRound,
+                                       String workspaceMapJson, String upstreamArtifacts,
+                                       String userMessages, String previousProgressSummary) {
+        StringJoiner joiner = new StringJoiner("\n\n");
+        joiner.add("【任务】" + task.title());
+        joiner.add("【类型】" + (task.kind() == DevTask.Kind.DEFECT ? "缺陷" : "需求"));
+        if (task.requirement() != null && !task.requirement().isBlank()) {
+            joiner.add("【需求原文】\n" + task.requirement());
+        }
+        joiner.add("【工作区根目录】" + task.workspaceRoot() + "（这是你的工作目录，不要越界到外部路径）");
+        if (workspaceMapJson != null && !workspaceMapJson.isBlank()) {
+            joiner.add("【工作区地图】（自动生成，内容为线索与建议，使用前用实际文件核实）\n```json\n"
+                    + workspaceMapJson + "\n```");
+        }
+        if (upstreamArtifacts != null && !upstreamArtifacts.isBlank()) {
+            joiner.add("【上游阶段已确认产物】\n" + upstreamArtifacts);
+        }
+        if (userMessages != null && !userMessages.isBlank()) {
+            joiner.add("【用户补充】\n" + userMessages);
+        }
+        joiner.add("【本轮任务：" + stageTitle(stageKey) + "（第 " + attempt + " 次执行）】\n"
+                + stageInstruction(stageKey));
+        if (stageKey == StageKey.TEST_EXECUTION && repairRound > 0) {
+            joiner.add("【修复轮次】这是第 " + repairRound + " 轮修复验证（上限 "
+                    + task.maxRepairRounds() + "）。优先验证上一轮失败项是否已解决。");
+        }
+        if (previousProgressSummary != null && !previousProgressSummary.isBlank()) {
+            joiner.add("""
+                    【上次尝试进度摘要】（自动生成，可能不完整；以当前文件与命令输出实际状态为准，不要盲目信任）
+                    """ + previousProgressSummary.trim());
+        }
+        joiner.add(outputContract(stageKey));
+        return joiner.toString();
+    }
+}

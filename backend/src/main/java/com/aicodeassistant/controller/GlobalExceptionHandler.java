@@ -1,5 +1,6 @@
 package com.aicodeassistant.controller;
 
+import com.aicodeassistant.devtask.DevTaskException;
 import com.aicodeassistant.exception.PermissionModeMismatchException;
 
 import com.aicodeassistant.exception.ResourceNotFoundException;
@@ -56,6 +57,13 @@ public class GlobalExceptionHandler {
             WorkspaceException ex) {
         return ResponseEntity.status(ex.getStatus())
                 .body(errorBody(ex.getCode(), ex.getMessage(), null));
+    }
+
+    /** 开发任务域业务异常（冲突/校验/不存在），code 稳定供前端判别。 */
+    @ExceptionHandler(DevTaskException.class)
+    public ResponseEntity<Map<String, Object>> handleDevTask(DevTaskException ex) {
+        return ResponseEntity.status(ex.httpStatus())
+                .body(errorBody(ex.code(), ex.getMessage(), null));
     }
 
     @ExceptionHandler(PermissionModeMismatchException.class)
