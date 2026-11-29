@@ -26,7 +26,9 @@ import { DevTaskWorkspaceLayout } from './DevTaskWorkspaceLayout';
 import { DevTaskOverviewPanel } from './DevTaskOverviewPanel';
 import { DevTaskArtifactNavigator } from './DevTaskArtifactNavigator';
 import { DevTaskWorkflowMap } from './DevTaskWorkflowMap';
-import type { ArtifactFocus } from './DevTaskWorkbench';
+import { DevTaskGateDecisionCard } from './DevTaskGateDecisionCard';
+import { GATES } from './workflowModel';
+import type { ArtifactFocus, SelectedNode } from './DevTaskWorkbench';
 
 export { pickFocusStage } from './stageSelection';
 
@@ -40,9 +42,9 @@ const STAGE_STATUS_BADGE: Record<string, string> = {
   skipped: 'bg-sunken2 text-t3',
 };
 
-export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, onFocusArtifact }: {
-  selectedStageId: string | null;
-  onSelectStage: (stageId: string) => void;
+export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFocusArtifact }: {
+  selectedNode: SelectedNode | null;
+  onSelectNode: (node: SelectedNode) => void;
   artifactFocus: ArtifactFocus | null;
   onFocusArtifact: (artifact: DevTaskArtifactView) => void;
 }) {
@@ -53,13 +55,20 @@ export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, o
   const actionError = useDevTaskStore(s => s.actionError);
   const setActionError = useDevTaskStore(s => s.setActionError);
   const [busy, setBusy] = useState(false);
+  const [secondaryTab, setSecondaryTab] = useState<'timeline' | 'artifacts'>('timeline');
 
   const stages = detail?.stages ?? [];
   const focusStage = useMemo(() => pickFocusStage(stages), [stages]);
+  // 阶段焦点：显式选中的 stage 节点，否则回落到焦点阶段（首次进入按优先级选中）
   const selectedStage = useMemo(
-    () => stages.find(s => s.id === selectedStageId) ?? focusStage ?? null,
-    [stages, selectedStageId, focusStage],
+    () => (selectedNode?.kind === 'stage'
+      ? stages.find(s => s.id === selectedNode.stageId)
+      : undefined) ?? focusStage ?? null,
+    [stages, selectedNode, focusStage],
   );
+  // 判断焦点：仅当显式选中 gate 节点时中央显示决策卡（不被兜底抢占）
+  const selectedGate = selectedNode?.kind === 'gate' ? selectedNode.gateId : null;
+  const selectStage = (stageId: string) => onSelectNode({ kind: 'stage', stageId });
 
   const run = async (label: string, op: () => Promise<unknown>) => {
     setBusy(true);
@@ -98,17 +107,20 @@ export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, o
       <DevTaskWorkspaceLayout
         /* ── 左栏 ── */
         overview={<DevTaskOverviewPanel />}
-        navigator={<DevTaskArtifactNavigator stages={stages} onFocusArtifact={onFocusArtifact} />}
+        navigator={(
+            <DevTaskArtifactNavigator stages={stages} onFocusArtifact={onFocusArtifact}
+                                      onShowAll={() => setSecondaryTab('artifacts')} />
+          )}
         /* ── 右栏 ── */
         workflow={(
-          <DevTaskWorkflowMap stages={stages} selectedStageId={selectedStage?.id ?? null}
+          <DevTaskWorkflowMap stages={stages} selectedNode={selectedNode}
                               currentStageKey={detail.currentStageKey}
-                              onSelect={onSelectStage} orientation="vertical" />
+                              onSelectNode={onSelectNode} orientation="vertical" />
         )}
         workflowBar={(
-          <DevTaskWorkflowMap stages={stages} selectedStageId={selectedStage?.id ?? null}
+          <DevTaskWorkflowMap stages={stages} selectedNode={selectedNode}
                               currentStageKey={detail.currentStageKey}
-                              onSelect={onSelectStage} orientation="horizontal" />
+                              onSelectNode={onSelectNode} orientation="horizontal" />
         )}
         /* ── 中央 ── */
         center={(
@@ -151,6 +163,18 @@ export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, o
               <p className="rounded-md bg-errsoft px-3 py-2 text-13 text-errstrong dark:text-err">{actionError}</p>
             )}
 
+            {/* 判断焦点：中央统一分支决策卡（是=阶段级 start / 否=理由 skip） */}
+            {selectedGate && (() => {
+              const info = GATES.find(g => g.id === selectedGate);
+              if (!info) return null;
+              return (
+                <DevTaskGateDecisionCard
+                  stage={stages.find(st => st.stageKey === info.stageKey)}
+                  onVisitStage={selectStage}
+                />
+              );
+            })()}
+
             {/* 判断详情：选中可跳过阶段（技术方案/测试方案）时展示其判断状态 */}
             {selectedStage && (selectedStage.stageKey === 'design' || selectedStage.stageKey === 'test_plan') && (
               <GateNotice stage={selectedStage} currentStageKey={detail.currentStageKey} />
@@ -175,7 +199,7 @@ export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, o
               />
             )}
 
-            <SecondaryTabs />
+            <SecondaryTabs activeTab={secondaryTab} onTabChange={setSecondaryTab} />
 
             {detail.status === 'blocked' && (
               <p className="rounded-md bg-warnsoft px-4 py-3 text-13 text-warnstrong dark:text-warn">
@@ -605,10 +629,14 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 /** 次级区：时间线与全部资料（主滚动流内的标签页，不产生独立滚动容器）。 */
-function SecondaryTabs() {
+function SecondaryTabs({ activeTab, onTabChange }: {
+  activeTab: 'timeline' | 'artifacts';
+  onTabChange: (tab: 'timeline' | 'artifacts') => void;
+}) {
   const events = useDevTaskStore(s => s.events);
   const artifacts = useDevTaskStore(s => s.artifacts);
-  const [tab, setTab] = useState<'timeline' | 'artifacts'>('timeline');
+  const tab = activeTab;
+  const setTab = onTabChange;
   const [openArtifact, setOpenArtifact] = useState<string | null>(null);
 
   return (

@@ -184,6 +184,32 @@ public class DevTaskService {
         return launchStage(task, null, actorId, false);
     }
 
+    /**
+     * 阶段级启动（判断菱形「是」入口）：仅当指定阶段正是当前可开始阶段（第一个未完结阶段）
+     * 且为 pending 时启动，走同一条 launch/Run 路径；否则拒绝，避免泛化 start 启动错误阶段。
+     */
+    public DevTaskStage startStage(String taskId, String stageId, String actorId) {
+        DevTask task = requireTask(taskId);
+        if (!task.hasWorkspace()) {
+            throw DevTaskException.conflict("DEVTASK_WORKSPACE_REQUIRED", "请先关联工作区，才能开始需求分析");
+        }
+        DevTaskStage target = requireStage(stageId);
+        if (!target.taskId().equals(taskId)) {
+            throw DevTaskException.notFound("DEVTASK_STAGE_NOT_FOUND", "阶段不属于该任务");
+        }
+        DevTaskStage open = stages.firstOpenStage(taskId)
+                .orElseThrow(() -> DevTaskException.conflict("DEVTASK_NO_OPEN_STAGE", "没有待执行的阶段"));
+        if (!open.id().equals(stageId)) {
+            throw DevTaskException.conflict("DEVTASK_STAGE_NOT_CURRENT",
+                    "该阶段不是当前可开始阶段（当前应为：" + open.stageKey().dbValue() + "）");
+        }
+        if (target.status() != DevTaskStage.Status.PENDING) {
+            throw DevTaskException.conflict("DEVTASK_STAGE_STATE_CONFLICT",
+                    "阶段状态为 " + target.status().dbValue() + "，不能启动");
+        }
+        return launchStage(task, target, actorId, false);
+    }
+
     /** 重试受阻/失败阶段：新建 Run，注入上次进度摘要；不尝试从内存续跑。 */
     public DevTaskStage retryStage(String taskId, String stageId, String actorId) {
         DevTask task = requireTask(taskId);

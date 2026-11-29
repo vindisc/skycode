@@ -9,11 +9,11 @@ import { DevTaskDetail, pickFocusStage } from '../DevTaskDetail';
 
 /** 受控包装：模拟 Workbench 对 selectedStageId 的提升持有。 */
 function Harness() {
-  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const [selectedNode, setSelectedNode] = useState<Parameters<typeof DevTaskDetail>[0]['selectedNode']>(null);
   return (
     <DevTaskDetail
-      selectedStageId={selectedStageId}
-      onSelectStage={setSelectedStageId}
+      selectedNode={selectedNode}
+      onSelectNode={setSelectedNode}
       artifactFocus={null}
       onFocusArtifact={vi.fn()}
     />
@@ -78,7 +78,7 @@ describe('pickFocusStage 焦点优先级', () => {
       stage('b', 'design', 'passed'),
       stage('c', 'implementation', 'pending'),
     ];
-    expect(pickFocusStage(stages)?.id).toBe('b'); // 最近完成
+    expect(pickFocusStage(stages)?.id).toBe('c'); // 下一个待执行优先于最近完成
     expect(pickFocusStage([stage('x', 'design', 'waiting_approval')])?.id).toBe('x');
     expect(pickFocusStage([stage('y', 'test_execution', 'failed')])?.id).toBe('y');
     expect(pickFocusStage([stage('z', 'requirement', 'running')])?.id).toBe('z');

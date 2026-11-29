@@ -30,7 +30,7 @@ const STAGES: DevTaskStageView[] = [
 
 describe('DevTaskWorkflowMap', () => {
   it('六阶段与状态标签按服务端 stages 呈现（不只靠颜色）', () => {
-    render(<DevTaskWorkflowMap stages={STAGES} selectedStageId="s2" currentStageKey="design" onSelect={vi.fn()} orientation="vertical" />);
+    render(<DevTaskWorkflowMap stages={STAGES} selectedNode={{ kind: 'stage', stageId: 's2' }} currentStageKey="design" onSelectNode={vi.fn()} orientation="vertical" />);
     for (const name of ['需求分析', '技术方案', '编码实现', '测试方案', '测试执行', '人工验收']) {
       expect(screen.getByRole('button', { name: new RegExp('^' + name) })).toBeInTheDocument();
     }
@@ -41,24 +41,26 @@ describe('DevTaskWorkflowMap', () => {
     expect(screen.getByText(/受阻/)).toBeInTheDocument();
     // 选中态与提示语
     expect(screen.getByRole('button', { name: /^技术方案/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/操作在中央工作区执行/)).toBeInTheDocument();
+    expect(screen.getByText(/决策在中央卡片提交/)).toBeInTheDocument();
   });
 
   it('点击节点只切换查看（回调选中，不触发业务）', () => {
     const onSelect = vi.fn();
-    render(<DevTaskWorkflowMap stages={STAGES} selectedStageId={null} currentStageKey="design" onSelect={onSelect} orientation="horizontal" />);
+    render(<DevTaskWorkflowMap stages={STAGES} selectedNode={null} currentStageKey="design" onSelectNode={onSelect} orientation="horizontal" />);
     fireEvent.click(screen.getAllByRole('button', { name: /^需求分析/ })[0]);
-    expect(onSelect).toHaveBeenCalledWith('s1');
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'stage', stageId: 's1' });
   });
 
   it('running 节点带 motion-safe 动画类；非 running 无', () => {
     const withRunning = [stage('r1', 'requirement', 'running'), ...STAGES.slice(1)];
     const { container, rerender } = render(
-      <DevTaskWorkflowMap stages={withRunning} selectedStageId={null} currentStageKey="requirement" onSelect={vi.fn()} orientation="vertical" />);
-    const runningBtn = container.querySelectorAll('button')[0];
-    expect(runningBtn.className).toContain('motion-safe:animate-pulse');
-    rerender(<DevTaskWorkflowMap stages={STAGES} selectedStageId={null} currentStageKey="design" onSelect={vi.fn()} orientation="vertical" />);
-    expect(container.querySelectorAll('button')[0].className).not.toContain('animate-pulse');
+      <DevTaskWorkflowMap stages={withRunning} selectedNode={null} currentStageKey="requirement" onSelectNode={vi.fn()} orientation="vertical" />);
+    // 纵向图为 SVG：running 阶段节点的 rect 带 motion-safe 动画类
+    const runningRect = container.querySelectorAll('g[role="button"] rect')[0];
+    expect(runningRect.getAttribute('class') ?? '').toContain('motion-safe:animate-pulse');
+    rerender(<DevTaskWorkflowMap stages={STAGES} selectedNode={null} currentStageKey="design" onSelectNode={vi.fn()} orientation="vertical" />);
+    const idleRect = container.querySelectorAll('g[role="button"] rect')[0];
+    expect(idleRect.getAttribute('class') ?? '').not.toContain('animate-pulse');
   });
 });
 

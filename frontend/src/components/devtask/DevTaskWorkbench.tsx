@@ -23,19 +23,24 @@ export interface ArtifactFocus {
   nonce: number;
 }
 
+/** 图查看焦点：阶段节点与判断菱形是两个独立焦点（方案 §4.1）。 */
+export type SelectedNode =
+  | { kind: 'stage'; stageId: string }
+  | { kind: 'gate'; gateId: 'gate:design' | 'gate:test_plan'; }
+
 export function DevTaskWorkbench() {
   const currentTaskId = useDevTaskStore(s => s.currentTaskId);
   const detail = useDevTaskStore(s => s.detail);
   const closePanel = useDevTaskStore(s => s.closePanel);
-  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const [selectedNode, setSelectedNode] = useState<SelectedNode | null>(null);
   const [artifactFocus, setArtifactFocus] = useState<ArtifactFocus | null>(null);
   // 同一 STOMP 连接上的任务订阅（含重连恢复与滞留交互补投）
   useDevTaskChannel(currentTaskId);
 
-  // 任务切换：重置查看选择（阶段与产物焦点）
+  // 任务切换：重置查看选择（阶段/判断焦点与产物焦点）
   const detailTaskId = detail?.id;
   useEffect(() => {
-    setSelectedStageId(null);
+    setSelectedNode(null);
     setArtifactFocus(null);
   }, [detailTaskId]);
 
@@ -59,8 +64,8 @@ export function DevTaskWorkbench() {
       <div className="min-h-0 flex-1 overflow-hidden">
         {currentTaskId
           ? <DevTaskDetail
-              selectedStageId={selectedStageId}
-              onSelectStage={setSelectedStageId}
+              selectedNode={selectedNode}
+              onSelectNode={setSelectedNode}
               artifactFocus={artifactFocus}
               onFocusArtifact={(artifact: DevTaskArtifactView) => setArtifactFocus(prev => ({
                 stageId: artifact.stageId ?? '',

@@ -161,6 +161,12 @@ public class DevTaskController {
         return ResponseEntity.ok(stageView(service.retryStage(taskId, stageId, "local")));
     }
 
+    /** 阶段级启动（判断「是」入口）：仅当该阶段为当前可开始阶段时启动，否则 409。 */
+    @PostMapping("/{taskId}/stages/{stageId}/start")
+    public ResponseEntity<StageView> startStage(@PathVariable String taskId, @PathVariable String stageId) {
+        return ResponseEntity.ok(stageView(service.startStage(taskId, stageId, "local")));
+    }
+
     // ───── 审批 / 发言 / 时间线 / 产物 ─────
 
     @PostMapping("/{taskId}/approvals/{approvalId}/decision")

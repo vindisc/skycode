@@ -145,6 +145,30 @@ class DevTaskServiceTest {
     // ───── 人工审批流（设计阶段） ─────
 
     @Test
+    void stageLevelStartOnlyAcceptsCurrentOpenStage() {
+        DevTask task = createReadyTask();
+        DevTaskStage requirement = service.stagesOf(task.id()).stream()
+                .filter(s -> s.stageKey() == StageKey.REQUIREMENT).findFirst().orElseThrow();
+
+        // 正确阶段：启动成功
+        assertThat(service.startStage(task.id(), requirement.id(), "u").status())
+                .isEqualTo(Status.RUNNING);
+        service.handleStageOutcome(successOutcome(requirement.id(), 1, null));
+
+        // design 现在是当前可开始阶段；启动 implementation 应被拒
+        DevTaskStage implementation = service.stagesOf(task.id()).stream()
+                .filter(s -> s.stageKey() == StageKey.IMPLEMENTATION).findFirst().orElseThrow();
+        assertThatThrownBy(() -> service.startStage(task.id(), implementation.id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_NOT_CURRENT");
+
+        // design 正确启动
+        DevTaskStage design = service.stagesOf(task.id()).stream()
+                .filter(s -> s.stageKey() == StageKey.DESIGN).findFirst().orElseThrow();
+        assertThat(service.startStage(task.id(), design.id(), "u").status()).isEqualTo(Status.RUNNING);
+    }
+
+    @Test
     void designStageWaitsApprovalAndApproveAdvances() {
         DevTask task = createReadyTask();
         passThroughRequirement(task.id());

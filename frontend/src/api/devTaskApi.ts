@@ -100,6 +100,11 @@ export const devTaskApi = {
       body: JSON.stringify({ reason, version }),
     }),
 
+  startStage: (taskId: string, stageId: string) =>
+    call<DevTaskDetail['stages'][number]>(`/api/dev-tasks/${taskId}/stages/${stageId}/start`, {
+      method: 'POST',
+    }),
+
   retryStage: (taskId: string, stageId: string) =>
     call<DevTaskDetail['stages'][number]>(`/api/dev-tasks/${taskId}/stages/${stageId}/retry`, {
       method: 'POST',

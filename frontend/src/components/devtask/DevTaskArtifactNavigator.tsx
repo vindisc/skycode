@@ -20,9 +20,11 @@ const ARTIFACT_TYPE_SHORT: Record<string, string> = {
   progress_summary: '进度',
 };
 
-export function DevTaskArtifactNavigator({ stages, onFocusArtifact }: {
+export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }: {
   stages: DevTaskStageView[];
   onFocusArtifact: (artifact: DevTaskArtifactView) => void;
+  /** 「查看全部产物」：在中央打开完整资料清单。 */
+  onShowAll?: () => void;
 }) {
   const artifacts = useDevTaskStore(s => s.artifacts);
   const refreshing = useDevTaskStore(s => s.artifactsRefreshing);
@@ -82,6 +84,12 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact }: {
         {artifacts.length === 0 && !refreshing && !error && (
           <p className="px-3 py-2 text-xs text-t3">暂无产物（阶段完成后自动出现）</p>
         )}
+        {onShowAll && artifacts.length > 0 && (
+          <button type="button" onClick={onShowAll}
+                  className="panel-control mx-2 mt-1 flex min-h-9 items-center justify-center gap-1 rounded-sm border border-[var(--v2-border-hairline)] text-xs text-t2">
+            查看全部产物（{artifacts.length}）→
+          </button>
+        )}
         {grouped.map(({ stage, items }) => {
           const key = stage?.id ?? 'none';
           const collapsed = collapsedStages.has(key);
@@ -93,11 +101,10 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact }: {
                   ? <ChevronRight size={11} aria-hidden />
                   : <ChevronDown size={11} aria-hidden />}
                 <span className="font-medium">{stage ? DEV_TASK_STAGE_LABELS[stage.stageKey] : '未关联阶段'}</span>
-                <span className="ml-auto">{items.length}</span>
+                <span className="ml-auto">{items.length}{collapsed && items.length > 1 ? `（默认显示最新）` : ''}</span>
               </button>
-              {!collapsed && (
-                <ul>
-                  {items.map((artifact, index) => (
+              <ul>
+                {(collapsed ? items.slice(0, 1) : items).map((artifact, index) => (
                     <li key={artifact.id}>
                       <button type="button"
                               onClick={() => onFocusArtifact(artifact)}
@@ -114,8 +121,7 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact }: {
                       </button>
                     </li>
                   ))}
-                </ul>
-              )}
+              </ul>
             </div>
           );
         })}

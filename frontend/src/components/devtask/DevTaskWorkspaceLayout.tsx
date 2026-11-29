@@ -1,26 +1,30 @@
 /**
  * 详情页空间布局（单 DOM，响应式重排）：
- * - ≥1440px 三栏 Grid（左列上下：概览+产物导航｜中：阶段工作区｜右：完整流程图）；
- * - <1440px 单列流（概览 → 横向流程步骤 → 中央 → 产物导航）；
- * - 各区域只渲染一份（避免重复 DOM/id/aria）；一个主纵向滚动容器承载全部内容。
+ * - ≥1440px 三栏受视口高度约束：左栏（概览+产物导航）与右栏流程图常驻固定，
+ *   中央为唯一常驻纵向滚动区（滚动正文时左右不离开视口）；
+ * - <1440px 单列流（概览 → 横向流程步骤 → 中央 → 产物导航）：整页滚动；
+ * - 各区域只渲染一份；左栏超量内容靠摘要/折叠消化（产物导航内部滚动仅在超量时出现），
+ *   右图 SVG 按可用高度等比完整显示，不滚图。
  */
 import type { ReactNode } from 'react';
 
 export function DevTaskWorkspaceLayout({ overview, navigator, workflow, workflowBar, center }: {
   overview: ReactNode;
   navigator: ReactNode;
-  /** 宽屏右栏：纵向工作流图。 */
+  /** 宽屏右栏：纵向工作流图（SVG 随高度 fit）。 */
   workflow: ReactNode;
   /** 中小屏：横向流程步骤条。 */
   workflowBar: ReactNode;
   center: ReactNode;
 }) {
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    // 单列时整页滚动；三栏时锁住外层，由中央列独立滚动
+    <div className="min-h-0 flex-1 overflow-y-auto min-[1440px]:overflow-hidden">
       <div className="grid items-start gap-4 p-4
+        min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:grid-rows-1 min-[1440px]:items-stretch min-[1440px]:overflow-hidden
         min-[1440px]:grid-cols-[minmax(230px,280px)_minmax(520px,1fr)_minmax(340px,420px)]">
-        {/* 左上：任务概览（单列时第 1；三栏时第 1 列第 1 行） */}
-        <div className="min-[1440px]:col-start-1 min-[1440px]:row-start-1">
+        {/* 左上：任务概览（单列第 1；三栏左列上区，自然高度） */}
+        <div className="min-[1440px]:col-start-1 min-[1440px]:row-start-1 min-[1440px]:self-start">
           {overview}
         </div>
         {/* 中小屏：横向流程步骤（三栏隐藏） */}
@@ -30,21 +34,22 @@ export function DevTaskWorkspaceLayout({ overview, navigator, workflow, workflow
             {workflowBar}
           </section>
         </div>
-        {/* 中央：阶段工作区（单列时第 3；三栏时第 2 列跨两行） */}
+        {/* 中央：阶段工作区（三栏时唯一常驻纵向滚动区） */}
         <div className="flex min-w-0 flex-col gap-4
-          min-[1440px]:col-start-2 min-[1440px]:row-start-1 min-[1440px]:row-span-2">
+          min-[1440px]:col-start-2 min-[1440px]:row-start-1 min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:overflow-y-auto">
           {center}
         </div>
-        {/* 左下：产物导航（单列时第 4；三栏时第 1 列第 2 行） */}
-        <div className="min-[1440px]:col-start-1 min-[1440px]:row-start-2">
-          {navigator}
+        {/* 左下：产物导航（三栏左列下区填满剩余高度；超量时内部滚动非常驻） */}
+        <div className="flex min-[1440px]:col-start-1 min-[1440px]:row-start-1 min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:flex-col min-[1440px]:self-stretch">
+          <div className="flex min-h-0 flex-1 flex-col">{navigator}</div>
         </div>
-        {/* 宽屏右栏：完整流程图（单列隐藏） */}
-        <aside className="hidden min-[1440px]:col-start-3 min-[1440px]:row-start-1 min-[1440px]:row-span-2 min-[1440px]:block"
+        {/* 宽屏右栏：完整流程图（固定常驻，SVG 按高度 fit） */}
+        <aside className="hidden min-[1440px]:col-start-3 min-[1440px]:row-start-1 min-[1440px]:block
+                          min-[1440px]:h-full min-[1440px]:min-h-0"
                aria-label="工作流">
-          <section className="rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-3">
-            <h3 className="mb-2 text-13 font-semibold text-t2">完整流程</h3>
-            {workflow}
+          <section className="flex h-full min-h-0 flex-col rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-3">
+            <h3 className="mb-2 shrink-0 text-13 font-semibold text-t2">完整流程</h3>
+            <div className="flex min-h-0 flex-1 flex-col">{workflow}</div>
           </section>
         </aside>
       </div>
