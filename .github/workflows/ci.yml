@@ -33,7 +33,7 @@ jobs:
 
   # =========================================================================
   # Job 0: 后端冒烟（P0 快速反馈）
-  # @Tag("smoke") 的 22 个核心类（模型注册/场景分派/提示注入/记忆/WS 状态/控制器
+  # @Tag("smoke") 的 27 个核心类（模型注册/场景分派/提示注入/记忆/WS 状态/控制器
   # 校验），秒级反馈；全量回归仍由 backend-build 覆盖。分层约定见 scripts/test-smoke.sh
   # =========================================================================
   backend-smoke:
@@ -148,6 +148,11 @@ jobs:
           pip install -r requirements.txt
           pip install -e .
           pip install pytest pytest-asyncio httpx
+
+      # 依赖 lock 覆盖校验：requirements.txt 每个条目必须被 requirements.lock 覆盖
+      - name: Check dependency lock coverage
+        run: python scripts/check-deps.py
+        working-directory: .
 
       # 运行单元测试（排除需要真实 API Key 的集成测试）
       - name: Run tests
