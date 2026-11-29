@@ -37,6 +37,16 @@
 8. **默认根登记拒绝路径未单测**：`associate` 的策略拒绝分支（关联继续 + 警告文案）依赖 `ProjectWorkspaceService` 真实策略，未覆盖单测。
 9. **前端 e2e 未跑**：Playwright 用例未新增（现有 36 个 spec 依赖部署实例）；手动验收时注意 `skycode.workbench.default-view` localStorage 干扰。
 
+## UI 与产物可见性修订（2026-11-29，第二轮，`03e42141`）
+
+按《开发任务工作台 UI 与产物可见性修订方案》完成：
+
+- **外壳隔离**：`AppLayout shell="devtask"` 变体——开发任务模式不渲染旧 Sidebar/Inspector/StatusBar/旧移动导航，主内容独占全宽；`Header sessionNavHidden` 隐藏旧会话导航。默认聊天分支零改动（隔离测试覆盖）。
+- **产物刷新闭环**（原「阶段通过但资料 (0)」根因修复）：store 请求代次保护（乱序/迟到响应不覆盖、切换任务不污染）+ 失败保留旧数据与重试提示 + 300ms 去抖；`useDevTaskChannel` 按事件类型过滤（`stage_run_finished/passed/blocked/reconciled` 触发拉取），重连后整体校准。
+- **详情纵向重排**：摘要（需求可折叠）→ 阶段进度 chip → 审批/授权 → 阶段工作区（焦点优先级 running>waiting_approval>blocked/failed>最近完成>下一待执行，可点击切换）→ 次级时间线/资料历史；整页唯一主滚动容器；发言框 textarea 自动增高（1~5 行、无 resize 手柄/内嵌滚动条）。
+- **产物卡**：按类型分组、版本区分（最新默认展开+徽章）；顺带修复 `new Set(string)` 拆字符 bug（会导致任何版本都不展开）；「已通过但无产物」显示诊断空态。
+- 测试：AppLayout 隔离 / store 代次与失败保留 / channel 过滤 / 详情产物区共 16 用例；前端全量 1357 通过。
+
 ## 已知不改（首期边界，与方案一致）
 
 - Bash/filesystem 无目录强隔离——UI 已明示 DEFAULT/AUTO_APPROVE 差异与授权共享范围。
