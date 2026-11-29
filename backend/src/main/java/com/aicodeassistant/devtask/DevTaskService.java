@@ -650,6 +650,16 @@ public class DevTaskService {
                 .orElseThrow(() -> DevTaskException.notFound("DEVTASK_NOT_FOUND", "任务不存在"));
     }
 
+    /** 未归档任务分页（供 REST 列表）。 */
+    public List<DevTask> findTasks(Instant beforeCreatedAt, String beforeId, int limit) {
+        return tasks.findPage(beforeCreatedAt, beforeId, limit);
+    }
+
+    /** 按工作区根列未归档任务（工作台入口：从当前目录建/找任务）。 */
+    public List<DevTask> findTasksByWorkspaceRoot(String workspaceRoot) {
+        return tasks.findActiveByWorkspaceRoot(workspaceRoot);
+    }
+
     public DevTaskStage requireStage(String stageId) {
         return stages.findById(stageId)
                 .orElseThrow(() -> DevTaskException.notFound("DEVTASK_STAGE_NOT_FOUND", "阶段不存在"));
@@ -761,9 +771,10 @@ public class DevTaskService {
 
     private DevTaskEvent appendEvent(String taskId, String type, String actorType, String actorId,
                                      Map<String, Object> payload) {
+        String payloadJson = toJson(payload);
         DevTaskEvent event = events.appendInCurrentWrite(taskId, type, actorType, actorId,
-                toJson(payload));
-        publisher.publishEvent(new DevTaskEventAppended(taskId, event.seq(), event.id(), type));
+                payloadJson);
+        publisher.publishEvent(new DevTaskEventAppended(taskId, event.seq(), event.id(), type, payloadJson));
         return event;
     }
 
@@ -791,11 +802,13 @@ public class DevTaskService {
     }
 
     /** 任务域投影事件（事务提交后发布；WS 通知器监听并推给订阅者）。 */
-    public record DevTaskEventAppended(String taskId, long seq, long eventId, String type) {
+    public record DevTaskEventAppended(String taskId, long seq, long eventId, String type,
+                                       String payloadJson) {
         public long getSeq() { return seq; }
         public String getTaskId() { return taskId; }
         public long getEventId() { return eventId; }
         public String getType() { return type; }
+        public String getPayloadJson() { return payloadJson; }
     }
 
     /** 预留：供启动对账直接标记阶段受阻（不在此类里引入 reconciler 依赖）。 */

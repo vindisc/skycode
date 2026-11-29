@@ -1263,12 +1263,45 @@ public class WebSocketController implements PermissionNotifier {
                 "协议 v2 的交互决定必须提交到 /api/interactions/{id}/decisions", false);
     }
 
+    // 开发任务交互网关（任务订阅维度的 ACK 回退路径；可选注入避免破坏既有构造）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicodeassistant.devtask.DevTaskInteractionGateway devTaskInteractions;
+
+    // 开发任务订阅登记（同一连接可订阅多个任务）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicodeassistant.devtask.DevTaskSubscriptionRegistry devTaskSubscriptions;
+
+    /**
+     * 任务订阅：/app/devtask-subscribe {taskId, subscribe:true|false}。
+     * <p>
+     * 与 bind-session 语义分离：不切换/不占用会话绑定，一个连接可订阅多个任务；
+     * 订阅恢复时补投该任务滞留的待授权交互。
+     */
+    @MessageMapping("/devtask-subscribe")
+    public void handleDevTaskSubscribe(@Payload Map<String, Object> payload, Principal principal,
+                                       SimpMessageHeaderAccessor headers) {
+        String transportId = headers == null ? null : headers.getSessionId();
+        Object taskIdValue = payload.get("taskId");
+        boolean subscribe = !Boolean.FALSE.equals(payload.get("subscribe"));
+        if (devTaskSubscriptions == null || transportId == null
+                || !(taskIdValue instanceof String taskId) || taskId.isBlank()) return;
+        String principalName = principal != null ? principal.getName() : transportId;
+        if (subscribe) {
+            devTaskSubscriptions.subscribe(taskId, transportId, principalName);
+            if (devTaskInteractions != null) devTaskInteractions.replayPendingForTask(taskId);
+        } else {
+            devTaskSubscriptions.unsubscribe(taskId, transportId);
+        }
+    }
+
     @MessageMapping("/interaction-received")
     public void handleInteractionReceived(@Payload Map<String, Object> payload, Principal principal,
                                           SimpMessageHeaderAccessor headers) {
         String interactionId = String.valueOf(payload.getOrDefault("interactionId", ""));
         String transportId = headers == null ? null : headers.getSessionId();
         if (transportId == null) return;
+        // 开发任务回退：payload 带 taskId 时按「任务订阅 + 隐藏会话归属」校验 ACK
+        if (devTaskInteractions != null && devTaskInteractions.tryTaskAck(payload, transportId)) return;
         if (!interactionId.isBlank()) {
             try {
                 String sessionId = resolveSessionId(principal);

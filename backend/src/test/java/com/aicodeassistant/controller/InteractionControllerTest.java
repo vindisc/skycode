@@ -23,7 +23,8 @@ class InteractionControllerTest {
     void setUp() {
         interactions = mock(DurableInteractionService.class);
         access = mock(SessionAccessAuthorizer.class);
-        controller = new InteractionController(interactions, access, new ObjectMapper());
+        controller = new InteractionController(interactions, access, new ObjectMapper(),
+                new com.aicodeassistant.interaction.InteractionDecisionProtocol(interactions, new ObjectMapper()));
     }
 
     @Test

@@ -73,6 +73,12 @@ public class DevTaskRunLinkRepository {
                 ROW_MAPPER, taskId);
     }
 
+    /** 任务全部隐藏会话 ID（交互补投用）。 */
+    public List<String> findSessionIdsByTask(String taskId) {
+        return jdbc.queryForList(
+                "SELECT DISTINCT session_id FROM dev_task_run_links WHERE task_id = ?", String.class, taskId);
+    }
+
     /** 对账入口：所有仍标记 running 的链接（进程崩溃/重启后残留）。 */
     public List<DevTaskRunLink> findRunning() {
         return jdbc.query("SELECT * FROM dev_task_run_links WHERE status = 'running'", ROW_MAPPER);

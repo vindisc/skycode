@@ -29,12 +29,15 @@ public class InteractionController {
     private final DurableInteractionService interactions;
     private final SessionAccessAuthorizer access;
     private final ObjectMapper json;
+    private final com.aicodeassistant.interaction.InteractionDecisionProtocol decisionProtocol;
 
     public InteractionController(DurableInteractionService interactions,
-                                 SessionAccessAuthorizer access, ObjectMapper json) {
+                                 SessionAccessAuthorizer access, ObjectMapper json,
+                                 com.aicodeassistant.interaction.InteractionDecisionProtocol decisionProtocol) {
         this.interactions = interactions;
         this.access = access;
         this.json = json;
+        this.decisionProtocol = decisionProtocol;
     }
 
     @GetMapping("/pending")
@@ -64,87 +67,21 @@ public class InteractionController {
                     interactionId, current.sessionId(), sessionId);
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
-        String effectiveDecision = body.decision();
-        String effectiveScope = body.scope();
-        boolean effectiveRemember = body.remember();
-        if (current.type() == InteractionRequest.Type.PERMISSION) {
-            try {
-                if (body.optionId() == null || body.operationHash() == null) {
-                    return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "PERMISSION_PROTOCOL_MISMATCH"));
-                }
-                InteractionView authoritative = interactions.view(current);
-                if (authoritative.protocolVersion() != 3
-                        || !body.operationHash().equals(authoritative.operationHash())) {
-                    return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "PERMISSION_PROTOCOL_MISMATCH"));
-                }
-                var selected = authoritative.options().stream()
-                        .filter(option -> body.optionId().equals(option.get("optionId")))
-                        .findFirst().orElse(null);
-                if (selected == null) return ResponseEntity.badRequest().body(Map.of("code", "PERMISSION_OPTION_NOT_ALLOWED"));
-                effectiveDecision = selected.get("decision");
-                effectiveScope = selected.getOrDefault("scope", "once");
-                effectiveRemember = effectiveDecision.equals("allow") && !effectiveScope.equals("once");
-            } catch (Exception invalid) {
-                log.error("Stored permission interaction protocol is invalid: interactionId={}",
-                        interactionId, invalid);
-                return ResponseEntity.internalServerError().body(Map.of("code", "INTERACTION_PROTOCOL_INVALID"));
-            }
+        // 协议裁决抽取为 InteractionDecisionProtocol，与会话路径共用（开发任务网关同用）
+        var resolved = decisionProtocol.resolve(current, new com.aicodeassistant.interaction.InteractionDecisionProtocol.DecisionInput(
+                body.decision(), body.remember(), body.scope(),
+                body.optionId(), body.operationHash(), body.response(),
+                body.deliveryGeneration()));
+        if (resolved.protocolFailure() != null) {
+            return ResponseEntity.status(resolved.failureStatus())
+                    .body(Map.of("code", resolved.protocolFailure()));
         }
-        InteractionRequest.Status requested;
-        if ("allow".equalsIgnoreCase(effectiveDecision) || "answer".equalsIgnoreCase(effectiveDecision)) {
-            requested = InteractionRequest.Status.ANSWERED;
-        } else if ("deny".equalsIgnoreCase(effectiveDecision)) {
-            requested = InteractionRequest.Status.DENIED;
-        } else if ("cancel".equalsIgnoreCase(effectiveDecision)) {
-            requested = InteractionRequest.Status.CANCELLED;
-        } else {
-            return ResponseEntity.badRequest().body(Map.of("code", "INTERACTION_DECISION_INVALID"));
-        }
+        InteractionRequest.Status requested = resolved.requested();
         if (current.status() != InteractionRequest.Status.PENDING) {
             return current.status() == requested ? ResponseEntity.ok(current)
                     : ResponseEntity.status(HttpStatus.CONFLICT).body(current);
         }
-        String normalizedDecision = requested == InteractionRequest.Status.ANSWERED
-                ? (current.type() == InteractionRequest.Type.PERMISSION ? "allow" : "answer")
-                : requested == InteractionRequest.Status.DENIED ? "deny" : "cancel";
-        try {
-            if (current.type() != InteractionRequest.Type.PERMISSION) {
-                boolean allowed = false;
-                for (var option : json.readTree(current.allowedDecisionsJson())) {
-                    if (normalizedDecision.equalsIgnoreCase(option.asText())) allowed = true;
-                }
-                if (!allowed) return ResponseEntity.badRequest().body(Map.of("code", "INTERACTION_DECISION_NOT_ALLOWED"));
-            }
-            if (effectiveRemember && current.type() != InteractionRequest.Type.PERMISSION) {
-                String requestedScope = effectiveScope == null ? "session" : effectiveScope.toLowerCase();
-                boolean scopeAllowed = false;
-                for (var option : json.readTree(current.scopeOptionsJson())) {
-                    if (requestedScope.equalsIgnoreCase(option.asText())) scopeAllowed = true;
-                }
-                if (!scopeAllowed) return ResponseEntity.badRequest().body(Map.of("code", "PERMISSION_SCOPE_NOT_ALLOWED"));
-            }
-        } catch (Exception invalidStoredProtocol) {
-            log.error("Stored interaction options are invalid: interactionId={}, type={}",
-                    interactionId, current.type(), invalidStoredProtocol);
-            return ResponseEntity.internalServerError().body(Map.of("code", "INTERACTION_PROTOCOL_INVALID"));
-        }
-        Object response;
-        if (current.type() == InteractionRequest.Type.PERMISSION) {
-            Map<String, Object> permissionResponse = new java.util.LinkedHashMap<>();
-            permissionResponse.put("decision", normalizedDecision);
-            permissionResponse.put("remember", effectiveRemember);
-            permissionResponse.put("scope", effectiveRemember
-                    ? (effectiveScope == null ? "session" : effectiveScope.toLowerCase())
-                    : "once");
-            permissionResponse.put("optionId", body.optionId());
-            permissionResponse.put("operationHash", body.operationHash());
-            permissionResponse.put("deliveryGeneration", body.deliveryGeneration());
-            response = Map.copyOf(permissionResponse);
-        } else {
-            response = body.response() == null
-                    ? Map.of("decision", normalizedDecision)
-                    : body.response();
-        }
+        Object response = resolved.responsePayload();
         InteractionRequest decided;
         try {
             String reasonCode = requested == InteractionRequest.Status.ANSWERED

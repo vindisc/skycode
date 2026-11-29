@@ -72,7 +72,8 @@ class DurableInteractionServiceCasTest {
 
                 SessionAccessAuthorizer access = org.mockito.Mockito.mock(SessionAccessAuthorizer.class);
                 org.mockito.Mockito.when(access.canAccessSession("s1", "s1")).thenReturn(true);
-                InteractionController controller = new InteractionController(fixture.interactions, access, json);
+                InteractionController controller = new InteractionController(fixture.interactions, access, json,
+                        new com.aicodeassistant.interaction.InteractionDecisionProtocol(fixture.interactions, json));
                 var decision = controller.decide(pending.interactionId(), "s1", new InteractionController.DecisionRequest(
                         recovered.version(), "answer", answer, false, null, null, null,
                         recovered.deliveryGeneration()));
