@@ -151,9 +151,22 @@ public class DevTaskExecutionService {
                     QueryConfig.DEFAULT_MAX_TURNS,
                     "devtask-" + stage.stageKey().dbValue());
 
+            // 工作区地图：需求分析首跑或重试时重新生成（方案 §9/§10：每轮重读地图与仓库状态）
+            String workspaceMap = latestWorkspaceMap(task);
+            if (workspaceMap == null || stage.attemptCount() > 1) {
+                try {
+                    workspaceMap = workspaceService.buildWorkspaceMap(workspace);
+                    artifacts.insert(task.id(), stage.id(), DevTaskArtifact.TYPE_WORKSPACE_MAP,
+                            "工作区地图（第 " + stage.attemptCount() + " 次执行时生成）",
+                            workspaceMap, "json", null);
+                } catch (Exception mapFailed) {
+                    log.warn("Workspace map generation failed (continue without): {}", mapFailed.getMessage());
+                }
+            }
+
             String userMessage = DevTaskStagePrompts.buildRunInput(
                     task, stage.stageKey(), stage.attemptCount(), stage.repairRound(),
-                    latestWorkspaceMap(task), upstreamArtifacts(task, stage), userMessages(task),
+                    workspaceMap, upstreamArtifacts(task, stage), userMessages(task),
                     latestProgressSummary(task, stage));
 
             ToolUseContext context = ToolUseContext.of(task.workspaceRoot(), sessionId);
