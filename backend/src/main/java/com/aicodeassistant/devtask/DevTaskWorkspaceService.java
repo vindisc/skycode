@@ -113,6 +113,23 @@ public class DevTaskWorkspaceService {
                 "未登记为项目：文件写入将逐次请求授权");
     }
 
+    /**
+     * 启动前校验已关联的工作区仍然可用（存在 + 允许根内）。
+     * create 请求体里的 workspaceRoot 入库时不做白名单校验，执行前必须在此统一把关，
+     * 防止隐藏会话以任意目录为 cwd 启动。
+     */
+    public void requireUsable(String workspaceRoot) {
+        if (workspaceRoot == null || workspaceRoot.isBlank()) {
+            throw DevTaskException.badRequest("DEVTASK_WORKSPACE_REQUIRED", "任务未关联工作区");
+        }
+        try {
+            workspaces.canonicalizeForCreate(workspaceRoot);
+        } catch (WorkspaceException e) {
+            throw DevTaskException.badRequest("DEVTASK_WORKSPACE_INVALID",
+                    "工作区目录不可用：" + e.getMessage());
+        }
+    }
+
     private static boolean isSameDirectory(Path a, Path b) {
         try {
             return a.toRealPath().equals(b.toRealPath());

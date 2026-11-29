@@ -865,17 +865,29 @@ public class MemdirService {
     }
 
     /**
-     * 清理过期记忆。
+     * 清理过期记忆（默认 TTL）。
      */
     public int purgeExpiredMemories() {
+        return purgeExpiredMemories(Duration.ofDays(MAX_MEMORY_AGE_DAYS));
+    }
+
+    /**
+     * 清理超过 TTL 的 AUTO/TOOL 记忆。
+     * <p>
+     * USER（用户手写）条目与无时间戳条目永不过期——与 {@link #compactMemories} 的
+     * 淘汰口径一致：用户亲口写下的长期偏好不因时间流逝被静默删除。
+     */
+    public int purgeExpiredMemories(Duration ttl) {
         writeLock.lock();
         try {
             String content = readMemories();
             if (content.isEmpty()) return 0;
             List<MemoryEntry> entries = parseEntries(content);
-            Instant cutoff = Instant.now().minus(Duration.ofDays(MAX_MEMORY_AGE_DAYS));
+            Instant cutoff = Instant.now().minus(ttl);
+            // 过期判定只对 AUTO/TOOL 生效：USER 与无时间戳条目豁免（继续留在 remaining 里回写）
             List<MemoryEntry> remaining = entries.stream()
-                    .filter(e -> e.timestamp().isAfter(cutoff) || e.timestamp().equals(Instant.EPOCH))
+                    .filter(e -> e.source() == MemorySource.USER
+                            || e.timestamp().isAfter(cutoff) || e.timestamp().equals(Instant.EPOCH))
                     .toList();
             int purged = entries.size() - remaining.size();
             if (purged > 0) {

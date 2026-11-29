@@ -25,6 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -101,6 +102,15 @@ public class DevTaskService {
         if (title == null || title.isBlank()) {
             throw DevTaskException.badRequest("DEVTASK_TITLE_REQUIRED", "任务标题不能为空");
         }
+        if (title.strip().length() > 200) {
+            throw DevTaskException.badRequest("DEVTASK_TITLE_TOO_LONG", "任务标题不能超过 200 字");
+        }
+        if (requirement != null && requirement.length() > 50_000) {
+            throw DevTaskException.badRequest("DEVTASK_REQUIREMENT_TOO_LONG", "需求描述不能超过 50000 字");
+        }
+        if (maxRepairRounds != null && (maxRepairRounds < 0 || maxRepairRounds > 10)) {
+            throw DevTaskException.badRequest("DEVTASK_REPAIR_ROUNDS_INVALID", "修复轮数须在 0-10 之间");
+        }
         DevTask task = new DevTask(DevTaskRepository.newId(), title.strip(),
                 kind == null ? Kind.REQUIREMENT : kind, requirement,
                 Status.DRAFT, workspaceRoot, projectId, false,
@@ -125,11 +135,20 @@ public class DevTaskService {
             if (fresh.status().terminal()) {
                 throw DevTaskException.conflict("DEVTASK_TERMINAL", "任务已结束，不能变更工作区");
             }
+            stages.findRunning().stream()
+                    .filter(s -> s.taskId().equals(taskId))
+                    .findAny()
+                    .ifPresent(s -> {
+                        throw DevTaskException.conflict("DEVTASK_STAGE_RUNNING", "阶段执行中，不能变更工作区");
+                    });
+            if (!approvals.findPendingByTask(taskId).isEmpty()) {
+                throw DevTaskException.conflict("DEVTASK_APPROVAL_PENDING", "存在待审批项，不能变更工作区");
+            }
             DevTaskWorkspaceService.Association association =
                     workspaces.associate(fresh, workspacePath, projectId);
             long expected = expectedVersion == null ? fresh.version() : expectedVersion;
             int updated = tasks.casUpdate(taskId, expected, null, null, null, null,
-                    null, null, null, null);
+                    null, null, null, null, null);
             if (updated != 1) throw DevTaskException.conflict("DEVTASK_VERSION_CONFLICT", "任务已被并发修改，请刷新后重试");
             int withWorkspace = jdbc.update("""
                     UPDATE dev_tasks SET workspace_root = ?, project_id = ?, project_registered = ?,
@@ -158,16 +177,25 @@ public class DevTaskService {
                 throw DevTaskException.conflict("DEVTASK_TERMINAL", "任务已结束，不能修改");
             }
             long expected = expectedVersion == null ? fresh.version() : expectedVersion;
-            int updated = tasks.casUpdate(taskId, expected, null, requirement,
+            if (title != null) {
+                if (title.isBlank()) throw DevTaskException.badRequest("DEVTASK_TITLE_REQUIRED", "任务标题不能为空");
+                if (title.strip().length() > 200) throw DevTaskException.badRequest("DEVTASK_TITLE_TOO_LONG", "任务标题不能超过 200 字");
+            }
+            if (maxRepairRounds != null && (maxRepairRounds < 0 || maxRepairRounds > 10)) {
+                throw DevTaskException.badRequest("DEVTASK_REPAIR_ROUNDS_INVALID", "修复轮数须在 0-10 之间");
+            }
+            int updated = tasks.casUpdate(taskId, expected, title == null ? null : title.strip(),
+                    null, requirement,
                     permissionMode == null ? null : permissionMode.name(),
                     maxRepairRounds, null, null, null, null);
             if (updated != 1) throw DevTaskException.conflict("DEVTASK_VERSION_CONFLICT", "任务已被并发修改，请刷新后重试");
             Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("fields", List.of(
-                    title != null ? "title" : null,
-                    requirement != null ? "requirement" : null,
-                    permissionMode != null ? "permissionMode" : null,
-                    maxRepairRounds != null ? "maxRepairRounds" : null));
+            List<String> fields = new ArrayList<>();
+            if (title != null) fields.add("title");
+            if (requirement != null) fields.add("requirement");
+            if (permissionMode != null) fields.add("permissionMode");
+            if (maxRepairRounds != null) fields.add("maxRepairRounds");
+            payload.put("fields", fields);
             appendEvent(taskId, "task_updated", DevTaskEvent.ACTOR_USER, actorId, payload);
             return requireTask(taskId);
         });
@@ -181,6 +209,7 @@ public class DevTaskService {
         if (!task.hasWorkspace()) {
             throw DevTaskException.conflict("DEVTASK_WORKSPACE_REQUIRED", "请先关联工作区，才能开始需求分析");
         }
+        workspaces.requireUsable(task.workspaceRoot());
         return launchStage(task, null, actorId, false);
     }
 
@@ -193,6 +222,7 @@ public class DevTaskService {
         if (!task.hasWorkspace()) {
             throw DevTaskException.conflict("DEVTASK_WORKSPACE_REQUIRED", "请先关联工作区，才能开始需求分析");
         }
+        workspaces.requireUsable(task.workspaceRoot());
         DevTaskStage target = requireStage(stageId);
         if (!target.taskId().equals(taskId)) {
             throw DevTaskException.notFound("DEVTASK_STAGE_NOT_FOUND", "阶段不属于该任务");
@@ -264,7 +294,7 @@ public class DevTaskService {
                 throw DevTaskException.conflict("DEVTASK_STAGE_VERSION_CONFLICT", "阶段已被并发修改，请刷新后重试");
             }
             // 任务 CAS：ready/in_progress/blocked → in_progress
-            int taskUpdated = tasks.casUpdate(task.id(), fresh.version(),
+            int taskUpdated = tasks.casUpdate(task.id(), fresh.version(), null,
                     fresh.status() == Status.COMPLETED ? null : Status.IN_PROGRESS.dbValue(),
                     null, null, null, stage.stageKey().dbValue(), null, null, null);
             if (taskUpdated != 1) {
@@ -306,6 +336,12 @@ public class DevTaskService {
                         stage.id(), stage.status().dbValue());
                 return null;
             }
+            if (outcome.attempt() != stage.attemptCount()) {
+                // 迟到的旧尝试结果（取消后重试等）：新 attempt 的 Run 才拥有阶段状态权
+                log.info("Stage outcome ignored (stale attempt {} != current {}): stage={}",
+                        outcome.attempt(), stage.attemptCount(), stage.id());
+                return null;
+            }
             DevTask task = requireTask(stage.taskId());
             if (task.status().terminal()) return null;
 
@@ -328,8 +364,9 @@ public class DevTaskService {
 
     /** 测试执行阶段：按结构化结论判定通过 / 修复轮未满 / 轮数耗尽。 */
     private DevTaskStage.Status resolveTestExecutionTarget(DevTaskStage stage, StageRunOutcome outcome) {
+        // 输出契约：verdict 缺失/坏 JSON = 「无法证明通过」= 按 fail 走修复轮（绝不默认放行）
         String verdict = extractVerdict(outcome.structuredResultJson());
-        if (!"fail".equalsIgnoreCase(verdict)) {
+        if ("pass".equalsIgnoreCase(verdict)) {
             return stage.approvalPolicy() == ApprovalPolicy.MANUAL
                     ? DevTaskStage.Status.WAITING_APPROVAL : DevTaskStage.Status.PASSED;
         }
@@ -390,19 +427,19 @@ public class DevTaskService {
                 "stageId", stage.id(),
                 "stageKey", stage.stageKey().dbValue(),
                 "exitKind", outcome.exitKind() == null ? "ERROR" : outcome.exitKind().name(),
-                "reason", truncate(outcome.error(), 300)));
+                "reason", outcome.error() == null ? "" : truncate(outcome.error(), 300)));
         DevTaskStage after = requireStage(stage.id());
-        int taskUpdated = tasks.casUpdate(task.id(), requireTask(task.id()).version(),
+        int taskUpdated = tasks.casUpdate(task.id(), requireTask(task.id()).version(), null,
                 Status.BLOCKED.dbValue(), null, null, null, after.stageKey().dbValue(), null, null, null);
         if (taskUpdated != 1) {
             log.warn("Task blocked CAS lost: task={}", task.id());
         }
     }
 
-    /** repair_round 记录失败的测试轮数（verdict=fail 时 +1）。 */
+    /** repair_round 记录失败的测试轮数（结论非显式 pass 时 +1）。 */
     private Integer repairDelta(DevTaskStage stage, StageRunOutcome outcome) {
         return stage.stageKey() == StageKey.TEST_EXECUTION
-                && "fail".equalsIgnoreCase(extractVerdict(outcome.structuredResultJson())) ? 1 : 0;
+                && !"pass".equalsIgnoreCase(extractVerdict(outcome.structuredResultJson())) ? 1 : 0;
     }
 
     private void createStageApproval(DevTask task, DevTaskStage stage, StageRunOutcome outcome) {
@@ -438,17 +475,18 @@ public class DevTaskService {
                 .findFirst()
                 .ifPresentOrElse(
                         next -> tasks.casUpdate(task.id(), requireTask(task.id()).version(),
-                                null, null, null, null, next.stageKey().dbValue(), null, null, null),
+                                null, null, null, null, null, next.stageKey().dbValue(), null, null, null),
                         () -> tasks.casUpdate(task.id(), requireTask(task.id()).version(),
-                                null, null, null, null, null, null, null, null));
+                                null, null, null, null, null, null, null, null, null));
     }
 
     /** 阶段状态变化后同步任务态：全部终了且无待审批 → 保持 in_progress（完成只由 COMPLETION 审批驱动）。 */
     private void syncTaskStatusAfterStageChange(DevTask task, DevTaskStage stage) {
+        // 有待审批项 → waiting_approval；其余阶段状态变化统一归 in_progress（完成只由 COMPLETION 审批驱动）
         Status target = DevTaskStage.Status.WAITING_APPROVAL == stage.status() || !approvals.findPendingByTask(task.id()).isEmpty()
                 ? Status.WAITING_APPROVAL
-                : (stage.status() == DevTaskStage.Status.FAILED ? Status.IN_PROGRESS : Status.IN_PROGRESS);
-        tasks.casUpdate(task.id(), requireTask(task.id()).version(),
+                : Status.IN_PROGRESS;
+        tasks.casUpdate(task.id(), requireTask(task.id()).version(), null,
                 target.dbValue(), null, null, null, null, null, null, null);
     }
 
@@ -550,7 +588,7 @@ public class DevTaskService {
                             DevTaskStage.Status.WAITING_APPROVAL.dbValue(),
                             DevTaskStage.Status.BLOCKED.dbValue(), null,
                             "方案被驳回：" + (reason == null ? "" : reason), null, null, 0, 0, null);
-                    tasks.casUpdate(task.id(), requireTask(task.id()).version(),
+                    tasks.casUpdate(task.id(), requireTask(task.id()).version(), null,
                             Status.BLOCKED.dbValue(), null, null, null, stage.stageKey().dbValue(),
                             null, null, null);
                 }
@@ -576,7 +614,7 @@ public class DevTaskService {
             }
             case COMPLETION -> {
                 if (approve) {
-                    int updated = tasks.casUpdate(task.id(), requireTask(task.id()).version(),
+                    int updated = tasks.casUpdate(task.id(), requireTask(task.id()).version(), null,
                             Status.COMPLETED.dbValue(), null, null, null, null, null,
                             Instant.now().toString(), null);
                     if (updated == 1) {
@@ -593,7 +631,7 @@ public class DevTaskService {
                                 DevTaskStage.Status.FAILED.dbValue(), null,
                                 "完成被驳回：" + (reason == null ? "" : reason), null, null, 0, 0, null));
                     }
-                    tasks.casUpdate(task.id(), requireTask(task.id()).version(),
+                    tasks.casUpdate(task.id(), requireTask(task.id()).version(), null,
                             Status.IN_PROGRESS.dbValue(), null, null, null, null, null, null, null);
                 }
             }
@@ -639,7 +677,7 @@ public class DevTaskService {
                     stages.casTransition(s.id(), s.version(), DevTaskStage.Status.RUNNING.dbValue(),
                             DevTaskStage.Status.BLOCKED.dbValue(), "任务被取消", null, null, null, 0, 0, null));
             approvals.cancelPendingByTask(taskId);
-            int updated = tasks.casUpdate(taskId, requireTask(taskId).version(),
+            int updated = tasks.casUpdate(taskId, requireTask(taskId).version(), null,
                     Status.CANCELLED.dbValue(), null, null, null, null, null, null,
                     Instant.now().toString());
             if (updated != 1) throw DevTaskException.conflict("DEVTASK_VERSION_CONFLICT", "任务已被并发修改");
@@ -662,7 +700,7 @@ public class DevTaskService {
                 throw DevTaskException.conflict("DEVTASK_APPROVAL_PENDING", "存在待审批项，不能归档");
             }
             long expected = expectedVersion == null ? task.version() : expectedVersion;
-            int updated = tasks.casUpdate(taskId, expected, null, null, null, null, null, 1, null, null);
+            int updated = tasks.casUpdate(taskId, expected, null, null, null, null, null, null, 1, null, null);
             if (updated != 1) throw DevTaskException.conflict("DEVTASK_VERSION_CONFLICT", "任务已被并发修改");
             appendEvent(taskId, "task_archived", DevTaskEvent.ACTOR_USER, null, Map.of());
             return requireTask(taskId);
@@ -712,9 +750,10 @@ public class DevTaskService {
     }
 
     public boolean hasUnresolvedTestFailures(String taskId) {
+        // FAILED 与 SKIPPED 都算未解决：跳过测试 + 跳过验收不能绕过完成人工确认
         return stages.findByTaskAndKey(taskId, StageKey.TEST_EXECUTION)
                 .map(s -> s.status() == DevTaskStage.Status.FAILED
-                        || (s.status() == DevTaskStage.Status.SKIPPED && false))
+                        || s.status() == DevTaskStage.Status.SKIPPED)
                 .orElse(false);
     }
 
@@ -745,7 +784,7 @@ public class DevTaskService {
                         || s.status() == DevTaskStage.Status.FAILED)
                 .findFirst()
                 .ifPresent(next -> tasks.casUpdate(taskId, requireTask(taskId).version(),
-                        null, null, null, null, next.stageKey().dbValue(), null, null, null));
+                        null, null, null, null, null, next.stageKey().dbValue(), null, null, null));
     }
 
     // ───── 内部工具 ─────

@@ -767,6 +767,12 @@ public class SessionManager {
      * 删除会话（级联删除消息、文件快照、任务）。
      */
     public void deleteSession(String sessionId) {
+        if (isInternalSessionRow(sessionId)) {
+            // 与 loadSession 同一语义：内部会话（子代理/开发任务执行）对外部一律「不存在」，
+            // 防止绕过 loadSession 的入口直接 SQL 删除隐藏会话（ID 可从任务列表推断）
+            log.warn("Rejected external delete of internal session: {}", sessionId);
+            throw new IllegalStateException("会话不存在或不可删除");
+        }
         try (var mutation = executionGate.acquireBackground(dataSourceIdentity(), sessionId)) {
             // ★ 新增：检查活跃后台代理
             List<String> activeAgents = backgroundAgentTracker.getActiveAgentIds(sessionId);

@@ -75,7 +75,12 @@ public class DevTaskReconciler {
         if (stale.isEmpty()) return;
         log.warn("DevTask reconciler: {} running run-link(s) found after restart", stale.size());
         for (DevTaskRunLink link : stale) {
-            reconcileLink(link, "service_restart");
+            // 单条坏链接（如 run 行缺失）不阻塞其余链接的恢复
+            try {
+                reconcileLink(link, "service_restart");
+            } catch (Exception e) {
+                log.warn("DevTask startup reconcile failed for link {}: {}", link.id(), e.getMessage());
+            }
         }
     }
 
@@ -83,7 +88,11 @@ public class DevTaskReconciler {
     @Scheduled(fixedDelay = 60_000, initialDelay = 90_000)
     public void reconcilePeriodically() {
         for (DevTaskRunLink link : runLinks.findRunning()) {
-            reconcileLink(link, "periodic_check");
+            try {
+                reconcileLink(link, "periodic_check");
+            } catch (Exception e) {
+                log.warn("DevTask periodic reconcile failed for link {}: {}", link.id(), e.getMessage());
+            }
         }
     }
 
@@ -102,10 +111,11 @@ public class DevTaskReconciler {
             // 执行线程仍在跑（RunExecutionRegistry 有活动注册）时不误杀；重启后注册表为空
             if (runExecutions.activeRunForSession(fresh.sessionId()).isPresent()) return null;
 
-            // 以 Run 持久状态为准（启动对账后活动 Run 已被置 interrupted）
-            String runId = fresh.runId();
-            String runStatus = jdbc.queryForObject(
-                    "SELECT status FROM run_envelopes WHERE id = ?", String.class, runId);
+            // 以 Run 持久状态为准（启动对账后活动 Run 已被置 interrupted）；
+            // run 行可能尚未创建（launch 与 execute 之间崩溃），缺失按 CANCELLED 归位
+            String runStatus = jdbc.queryForList(
+                    "SELECT status FROM run_envelopes WHERE id = ?", String.class, fresh.runId())
+                    .stream().findFirst().orElse(null);
             DevTaskRunLink.Status linkStatus = mapRunStatus(runStatus);
             runLinks.markFinished(fresh.id(), linkStatus);
 
@@ -131,7 +141,7 @@ public class DevTaskReconciler {
                     "markdown", null);
 
             tasks.casUpdate(task.id(), tasks.findById(task.id()).map(DevTask::version).orElse(0L),
-                    DevTask.Status.BLOCKED.dbValue(), null, null, null, stage.stageKey().dbValue(),
+                    null, DevTask.Status.BLOCKED.dbValue(), null, null, null, stage.stageKey().dbValue(),
                     null, null, null);
             log.info("DevTask reconciled stage to blocked: task={} stage={} source={}",
                     task.id(), stage.id(), source);

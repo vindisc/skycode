@@ -1,5 +1,6 @@
 package com.aicodeassistant.devtask;
 
+import com.aicodeassistant.config.database.SqliteConfig;
 import com.aicodeassistant.engine.QueryConfig;
 import com.aicodeassistant.engine.QueryEngine;
 import com.aicodeassistant.engine.QueryLoopState;
@@ -66,6 +67,8 @@ public class DevTaskExecutionService {
     private final DevTaskEventRepository events;
     private final RunTerminationCoordinator runTermination;
     private final ObjectMapper objectMapper;
+    private final SqliteConfig sqliteConfig;
+    private final java.nio.file.Path dbPath;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public DevTaskExecutionService(SessionManager sessions, QueryEngine queryEngine,
@@ -73,7 +76,10 @@ public class DevTaskExecutionService {
                                    LlmProviderRegistry providerRegistry, ModelRegistry modelRegistry,
                                    DevTaskRunLinkRepository runLinks, DevTaskWorkspaceService workspaceService,
                                    DevTaskArtifactRepository artifacts, DevTaskEventRepository events,
-                                   RunTerminationCoordinator runTermination, ObjectMapper objectMapper) {
+                                   RunTerminationCoordinator runTermination, ObjectMapper objectMapper,
+                                   SqliteConfig sqliteConfig,
+                                   com.aicodeassistant.config.database.DatabaseResolver resolver) {
+        this.dbPath = resolver.getProjectDbPath(java.nio.file.Path.of(System.getProperty("user.dir")));
         this.sessions = sessions;
         this.queryEngine = queryEngine;
         this.promptBuilder = promptBuilder;
@@ -86,6 +92,7 @@ public class DevTaskExecutionService {
         this.events = events;
         this.runTermination = runTermination;
         this.objectMapper = objectMapper;
+        this.sqliteConfig = sqliteConfig;
     }
 
     /** 一次阶段执行的启动句柄：future 在 Run 结束时完成。 */
@@ -183,14 +190,17 @@ public class DevTaskExecutionService {
             // 真实 Run ID 由 execute 写入 ToolUseContext；回填链接供取消与对账精确匹配
             String actualRunId = state.getToolUseContext().currentRunId();
             if (actualRunId != null && !actualRunId.isBlank()) {
-                runLinks.updateRunId(link.id(), actualRunId);
+                sqliteConfig.executeWrite(dbPath, () -> {
+                    runLinks.updateRunId(link.id(), actualRunId);
+                    return null;
+                });
             }
-            runLinks.findByStage(stage.id()).stream()
-                    .filter(l -> l.id().equals(link.id()))
-                    .findFirst()
-                    .ifPresent(l -> runLinks.markFinished(l.id(),
-                            result.isSuccess() ? DevTaskRunLink.Status.COMPLETED
-                                    : DevTaskRunLink.Status.FAILED));
+            sqliteConfig.executeWrite(dbPath, () -> {
+                runLinks.markFinished(link.id(),
+                        result.isSuccess() ? DevTaskRunLink.Status.COMPLETED
+                                : DevTaskRunLink.Status.FAILED);
+                return null;
+            });
 
             String resultText = extractFinalText(result);
             String structured = extractStructuredResult(resultText);
@@ -203,7 +213,10 @@ public class DevTaskExecutionService {
                     + result.totalUsage().outputTokens(), 0.0, result.turnCount());
         } catch (Throwable failure) {
             log.error("DevTask stage execution failed: task={} stage={}", task.id(), stage.id(), failure);
-            runLinks.markFinished(link.id(), DevTaskRunLink.Status.FAILED);
+            sqliteConfig.executeWrite(dbPath, () -> {
+                runLinks.markFinished(link.id(), DevTaskRunLink.Status.FAILED);
+                return null;
+            });
             recorder.finish(-1);
             return StageRunOutcome.failed(stage.id(), stage.attemptCount(),
                     StageRunOutcome.ExitKind.ERROR, null,
@@ -232,11 +245,12 @@ public class DevTaskExecutionService {
                 .map(DevTaskArtifact::content).orElse(null);
     }
 
-    /** 上游已确认阶段产物的最新版本（最多 3 份，控制单次 Run 输入体量）。 */
+    /** 上游已确认阶段产物的摘要版本（最多 6 份，排除 _structured 变体控制输入体量）。 */
     private String upstreamArtifacts(DevTask task, DevTaskStage stage) {
         List<String> parts = new ArrayList<>();
         artifacts.findByTask(task.id()).stream()
                 .filter(a -> a.stageId() != null && !a.stageId().equals(stage.id()))
+                .filter(a -> !a.artifactType().endsWith("_structured"))
                 .filter(a -> a.artifactType().startsWith("requirement_")
                         || a.artifactType().startsWith("design")
                         || a.artifactType().startsWith("change_")

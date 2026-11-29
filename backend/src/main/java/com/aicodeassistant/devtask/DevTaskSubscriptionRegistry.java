@@ -41,28 +41,28 @@ public class DevTaskSubscriptionRegistry {
         log.debug("DevTask subscribed: task={} transport={}", taskId, transportId);
     }
 
+
+
     public void unsubscribe(String taskId, String transportId) {
-        var subscribers = taskSubscribers.get(taskId);
-        if (subscribers != null) {
+        // computeIfPresent 原子移除：避免 check-then-act 与并发 subscribe 交错时把新订阅一起抹掉
+        taskSubscribers.computeIfPresent(taskId, (k, subscribers) -> {
             subscribers.remove(transportId);
-            if (subscribers.isEmpty()) taskSubscribers.remove(taskId);
-        }
-        var tasks = transportTasks.get(transportId);
-        if (tasks != null) {
+            return subscribers.isEmpty() ? null : subscribers;
+        });
+        transportTasks.computeIfPresent(transportId, (k, tasks) -> {
             tasks.remove(taskId);
-            if (tasks.isEmpty()) transportTasks.remove(transportId);
-        }
+            return tasks.isEmpty() ? null : tasks;
+        });
     }
 
     public void disconnectTransport(String transportId) {
         var tasks = transportTasks.remove(transportId);
         if (tasks == null) return;
         for (String taskId : tasks) {
-            var subscribers = taskSubscribers.get(taskId);
-            if (subscribers != null) {
+            taskSubscribers.computeIfPresent(taskId, (k, subscribers) -> {
                 subscribers.remove(transportId);
-                if (subscribers.isEmpty()) taskSubscribers.remove(taskId);
-            }
+                return subscribers.isEmpty() ? null : subscribers;
+            });
         }
         log.debug("DevTask subscriptions cleared on disconnect: transport={} tasks={}", transportId, tasks.size());
     }

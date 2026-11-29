@@ -306,6 +306,12 @@ public class HookService {
      */
     public void executePostStopActions(List<Message> messages, String sessionId) {
         if (!autoCaptureEnabled) return;
+        // 内部会话（子代理/开发任务阶段）不沉淀：任务需求文本常含「请记住」等词，
+        // 命中后会把任务内容片段写进跨项目全局个人记忆
+        if (jdbcTemplate != null
+                && com.aicodeassistant.session.SessionKinds.isInternalSession(jdbcTemplate, sessionId)) {
+            return;
+        }
         String userText = extractLastUserText(messages);
         if (userText == null) return;
         String candidate = extractMemoryCandidate(userText);
@@ -315,13 +321,18 @@ public class HookService {
             try {
                 String content = refineWithSideQuery(sessionId, userText, candidate);
                 memdirService.writeMemory(content, MemdirService.MemorySource.AUTO);
-                log.info("Auto memory captured for session {}: {}", sessionId,
-                        content.length() > 80 ? content.substring(0, 80) + "…" : content);
+                // 只记长度不记内容：用户主动要求记住的信息（偏好、密钥位置等）不进日志
+                log.info("Auto memory captured for session {} ({} chars)", sessionId, content.length());
             } catch (Exception e) {
                 log.warn("Auto memory capture failed for session {}: {}", sessionId, e.getMessage());
             }
         });
     }
+
+    /** 可选 JDBC（内部会话过滤用）；手工构造（测试）时为 null，跳过该过滤。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Qualifier("projectJdbcTemplate")
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     /** 触发词匹配的是用户消息，不是助手回复（旧实现的方向性错误） */
     private String extractLastUserText(List<Message> messages) {
@@ -347,16 +358,23 @@ public class HookService {
         if (userText == null || userText.isBlank()) return null;
         String lower = userText.toLowerCase();
         String[] triggers = {"请记住", "记住一下", "remember that", "remember:", "备忘"};
+        // 取文本位置最靠前的触发词（数组顺序 ≠ 文本顺序，混合触发词时先命中数组靠前者会漏采）
+        int bestIdx = -1;
+        String bestTrigger = null;
         for (String trigger : triggers) {
             int idx = lower.indexOf(trigger);
-            if (idx >= 0) {
-                String candidate = userText.substring(idx + trigger.length()).trim();
-                candidate = candidate.replaceFirst("^[：:，,。\\-—]+\\s*", "").trim();
-                if (candidate.length() >= 4 && candidate.length() <= 500) {
-                    return candidate;
-                }
-                return null;
+            if (idx >= 0 && (bestIdx < 0 || idx < bestIdx)) {
+                bestIdx = idx;
+                bestTrigger = trigger;
             }
+        }
+        if (bestTrigger != null) {
+            String candidate = userText.substring(bestIdx + bestTrigger.length()).trim();
+            candidate = candidate.replaceFirst("^[：:，,。\\-—]+\\s*", "").trim();
+            if (candidate.length() >= 4 && candidate.length() <= 500) {
+                return candidate;
+            }
+            return null;
         }
         return null;
     }

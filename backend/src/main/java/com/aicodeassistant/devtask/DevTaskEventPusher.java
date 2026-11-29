@@ -6,6 +6,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.socket.messaging.SessionDisconnectEvent;
 
 import java.util.Map;
@@ -29,7 +31,11 @@ public class DevTaskEventPusher {
         this.objectMapper = objectMapper;
     }
 
-    @EventListener
+    /**
+     * 事务提交后再推送：订阅者按 seq 补取时事务已落库（不会读到空）；
+     * 事务回滚时不会有幽灵事件；broker IO 不再拉长写锁持有。
+     */
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onTaskEvent(DevTaskService.DevTaskEventAppended event) {
         try {
             @SuppressWarnings("unchecked")

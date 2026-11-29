@@ -53,11 +53,21 @@ public class MemoryPromptService {
 
     private final MemdirService memdirService;
     private final ProjectMemoryService projectMemoryService;
+    /** 团队记忆层开关（app.memory.team-memories-enabled，默认开）。 */
+    private final boolean teamMemoriesEnabled;
 
     public MemoryPromptService(MemdirService memdirService,
                                ProjectMemoryService projectMemoryService) {
+        this(memdirService, projectMemoryService, true);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MemoryPromptService(MemdirService memdirService, ProjectMemoryService projectMemoryService,
+                               @org.springframework.beans.factory.annotation.Value("${app.memory.team-memories-enabled:true}")
+                               boolean teamMemoriesEnabled) {
         this.memdirService = memdirService;
         this.projectMemoryService = projectMemoryService;
+        this.teamMemoriesEnabled = teamMemoriesEnabled;
     }
 
     /**
@@ -131,6 +141,7 @@ public class MemoryPromptService {
      * 总量超过 {@link #TEAM_MEMORY_TOTAL_LIMIT} 后停止追加（按文件名序稳定选取）。
      */
     private String buildTeamSection(Path projectRoot) {
+        if (!teamMemoriesEnabled) return "";
         List<MemdirService.Memory> teamMemories = memdirService.loadTeamMemories(projectRoot);
         if (teamMemories.isEmpty()) return "";
 

@@ -192,9 +192,10 @@ public class DevTaskController {
     public ResponseEntity<EventsResponse> events(@PathVariable String taskId,
                                                  @RequestParam(defaultValue = "0") long afterSeq,
                                                  @RequestParam(defaultValue = "100") int limit) {
-        long latestSeq = service.latestEventSeq(taskId);
+        // 先取事件后取游标：两读之间新插入的事件只会抬高 latestSeq（客户端用它推进游标不会漏取）
         List<EventView> events = service.eventsAfter(taskId, afterSeq, limit).stream()
                 .map(this::eventView).toList();
+        long latestSeq = service.latestEventSeq(taskId);
         return ResponseEntity.ok(new EventsResponse(events, latestSeq));
     }
 
@@ -231,6 +232,7 @@ public class DevTaskController {
                         "options", view.options(),
                         "operationHash", view.operationHash() == null ? "" : view.operationHash(),
                         "protocolVersion", view.protocolVersion(),
+                        "version", view.version(),
                         "deliveryGeneration", view.deliveryGeneration(),
                         "decisionDeadlineAt", view.decisionDeadlineAt() == null
                                 ? 0 : view.decisionDeadlineAt().toEpochMilli()));

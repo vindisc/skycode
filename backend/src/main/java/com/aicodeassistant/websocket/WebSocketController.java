@@ -1271,6 +1271,10 @@ public class WebSocketController implements PermissionNotifier {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.aicodeassistant.devtask.DevTaskSubscriptionRegistry devTaskSubscriptions;
 
+    // 订阅时的任务存在性校验（可选注入，同上）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.aicodeassistant.devtask.DevTaskService devTaskService;
+
     /**
      * 任务订阅：/app/devtask-subscribe {taskId, subscribe:true|false}。
      * <p>
@@ -1287,10 +1291,26 @@ public class WebSocketController implements PermissionNotifier {
                 || !(taskIdValue instanceof String taskId) || taskId.isBlank()) return;
         String principalName = principal != null ? principal.getName() : transportId;
         if (subscribe) {
+            // 校验任务存在：垃圾 taskId 不得在订阅表里留下常驻条目
+            boolean known = devTaskService == null || taskExists(taskId);
+            if (!known) {
+                log.warn("DevTask subscribe rejected (unknown task): task={} transport={}", taskId, transportId);
+                return;
+            }
             devTaskSubscriptions.subscribe(taskId, transportId, principalName);
             if (devTaskInteractions != null) devTaskInteractions.replayPendingForTask(taskId);
         } else {
             devTaskSubscriptions.unsubscribe(taskId, transportId);
+        }
+    }
+
+    /** 任务存在性校验：优先用 DevTaskService；注入缺失时按已知处理（本地单用户部署的宽松回退）。 */
+    private boolean taskExists(String taskId) {
+        try {
+            devTaskService.requireTask(taskId);
+            return true;
+        } catch (Exception unknown) {
+            return false;
         }
     }
 

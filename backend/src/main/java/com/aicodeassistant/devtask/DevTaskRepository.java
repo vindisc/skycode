@@ -92,12 +92,13 @@ public class DevTaskRepository {
      * 通用版本 CAS 更新：仅当 version 匹配时应用非空字段并自增版本。
      * 返回更新行数（0 = 版本冲突或不存在）。
      */
-    public int casUpdate(String taskId, long expectedVersion, String status,
+    public int casUpdate(String taskId, long expectedVersion, String title, String status,
                          String requirement, String permissionMode, Integer maxRepairRounds,
                          String currentStageKey, Integer archived, String completedAt, String cancelledAt) {
         StringBuilder sql = new StringBuilder("UPDATE dev_tasks SET updated_at = ?, version = version + 1");
         List<Object> args = new ArrayList<>();
         args.add(Instant.now().toString());
+        if (title != null) { sql.append(", title = ?"); args.add(title); }
         if (status != null) { sql.append(", status = ?"); args.add(status); }
         if (requirement != null) { sql.append(", requirement = ?"); args.add(requirement); }
         if (permissionMode != null) { sql.append(", permission_mode = ?"); args.add(permissionMode); }
