@@ -46,6 +46,41 @@ class HookServiceMemoryCaptureTest {
                         List.of(new ContentBlock.TextBlock("好的，我已经记住了。")), "end_turn", null));
     }
 
+    // ═══ 内部会话不沉淀（2026-11-29 审计修复） ═══
+
+    @Test
+    @DisplayName("devtask/subagent 内部会话不触发自动沉淀")
+    void internalSessionsAreNotCaptured() throws Exception {
+        MemdirService memdir = mock(MemdirService.class);
+        HookService s = service(memdir, mock(SideQueryService.class));
+        org.springframework.jdbc.core.JdbcTemplate jdbc =
+                mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(jdbc.queryForList(contains("session_kind"), eq(String.class), eq("devtask-1")))
+                .thenReturn(List.of("devtask"));
+        Field f = HookService.class.getDeclaredField("jdbcTemplate");
+        f.setAccessible(true);
+        f.set(s, jdbc);
+
+        s.executePostStopActions(messages("请记住：这个任务的关键约束是先跑测试"), "devtask-1");
+        verify(memdir, after(600).never()).writeMemory(anyString(), any());
+
+        // 普通会话仍然沉淀（同一套消息，session_kind=normal）
+        when(jdbc.queryForList(contains("session_kind"), eq(String.class), eq("normal-1")))
+                .thenReturn(List.of("normal"));
+        s.executePostStopActions(messages("请记住：这个任务的关键约束是先跑测试"), "normal-1");
+        verify(memdir, after(1500).atLeastOnce()).writeMemory(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("混合触发词按文本位置最靠前的一个提取")
+    void earliestTriggerWins() {
+        // 「remember that」在文本位置 0，「请记住」在数组顺序上更靠前但在文本位置更靠后：
+        // 旧实现按数组顺序先命中「请记住」，其后内容为空 → 整条漏采
+        assertThat(HookService.extractMemoryCandidate(
+                "remember that deploy uses staging。另外请记住"))
+                .isEqualTo("deploy uses staging。另外请记住");
+    }
+
     // ═══ extractMemoryCandidate 纯函数 ═══
 
     @Test

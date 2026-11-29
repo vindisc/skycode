@@ -363,6 +363,94 @@ class DevTaskServiceTest {
                 .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_RUNNING");
     }
 
+    // ───── 2026-11-29 审计修复回归 ─────
+
+    @Test
+    void patchPartialUpdateDoesNotThrowAndPersistsTitle() {
+        // 回归：List.of 对 null 元素抛 NPE，部分更新必失败；title 从不落库
+        DevTask task = createReadyTask();
+        DevTask updated = service.updateTask(task.id(), null, "  修复登录超时（新）  ", null, null, null, "u");
+        assertThat(updated.title()).isEqualTo("修复登录超时（新）");
+        assertThat(service.requireTask(task.id()).title()).isEqualTo("修复登录超时（新）");
+        // 再验证 requirement 单字段部分更新（title 传 null 不得 NPE，且不改 title）
+        DevTask updated2 = service.updateTask(task.id(), updated.version(), null, "新需求正文", null, null, "u");
+        assertThat(updated2.requirement()).isEqualTo("新需求正文");
+        assertThat(updated2.title()).isEqualTo("修复登录超时（新）");
+        assertThat(service.eventsAfter(task.id(), 0, 50))
+                .extracting(DevTaskEvent::type).contains("task_updated");
+    }
+
+    @Test
+    void patchRejectsInvalidRepairRounds() {
+        DevTask task = createReadyTask();
+        assertThatThrownBy(() -> service.updateTask(task.id(), null, null, null, null, 11, "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_REPAIR_ROUNDS_INVALID");
+        assertThatThrownBy(() -> service.updateTask(task.id(), null, null, null, null, -1, "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_REPAIR_ROUNDS_INVALID");
+    }
+
+    @Test
+    void staleAttemptOutcomeIsIgnoredAndCurrentAttemptAdvances() {
+        DevTask task = createReadyTask();
+        DevTaskStage stage = service.startStage(task.id(), "u");
+        assertThat(stage.attemptCount()).isEqualTo(1);
+        // 旧 attempt（取消后重试窗口）的迟到结果不得推进阶段
+        service.handleStageOutcome(successOutcome(stage.id(), 2, null));
+        assertThat(service.requireStage(stage.id()).status()).isEqualTo(Status.RUNNING);
+        // 当前 attempt 的结果正常推进
+        service.handleStageOutcome(successOutcome(stage.id(), 1, null));
+        assertThat(service.requireStage(stage.id()).status()).isEqualTo(Status.PASSED);
+    }
+
+    @Test
+    void missingVerdictIsTreatedAsFailNotPass() {
+        // 回归：verdict 缺失/坏 JSON 原实现按「非 fail」放行 → 测试阶段假绿
+        DevTask task = createReadyTask();
+        passAllBeforeTestExecution(task.id());
+        DevTaskStage te = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(te.id(), 1, null)); // 无结构化结论
+        assertThat(service.requireStage(te.id()).status()).isEqualTo(Status.FAILED);
+        assertThat(service.requireStage(te.id()).repairRound()).isEqualTo(1);
+        // 坏 JSON 同样按 fail
+        service.retryStage(task.id(), te.id(), "u");
+        service.handleStageOutcome(successOutcome(te.id(), 2, "{broken json"));
+        assertThat(service.requireStage(te.id()).repairRound()).isEqualTo(2);
+    }
+
+    @Test
+    void skippingTestExecutionStillForcesCompletionApprovalWhenAcceptanceSkipped() {
+        // 回归：跳过测试 + 跳过验收不得绕过完成人工确认
+        DevTask task = createReadyTask();
+        service.skipStage(task.id(),
+                service.stagesOf(task.id()).stream()
+                        .filter(st -> st.stageKey() == StageKey.TEST_EXECUTION).findFirst().orElseThrow().id(),
+                "回归风险低，本轮不执行", "u", null);
+        service.skipStage(task.id(),
+                service.stagesOf(task.id()).stream()
+                        .filter(st -> st.stageKey() == StageKey.ACCEPTANCE).findFirst().orElseThrow().id(),
+                "无测试执行，人工验收无对象", "u", null);
+        assertThat(service.approvalsOf(task.id()))
+                .anySatisfy(a -> assertThat(a.type()).isEqualTo(Type.COMPLETION));
+    }
+
+    @Test
+    void associateWorkspaceRejectedWhileStageRunningOrApprovalPending() {
+        DevTask task = createReadyTask();
+        DevTaskStage requirement = service.startStage(task.id(), "u");
+        assertThatThrownBy(() -> service.associateWorkspace(task.id(), "/tmp/other", null, "u", null))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_RUNNING");
+        // 回到可推进态后制造待审批：设计阶段 MANUAL → waiting_approval
+        service.handleStageOutcome(successOutcome(requirement.id(), 1, null));
+        DevTaskStage design = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(design.id(), 1, null));
+        assertThatThrownBy(() -> service.associateWorkspace(task.id(), "/tmp/other", null, "u", null))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_APPROVAL_PENDING");
+    }
+
     // ───── 快进夹具 ─────
 
     private void passThroughRequirement(String taskId) {

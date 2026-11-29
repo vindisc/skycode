@@ -285,6 +285,26 @@ class MemorySystemTest {
         }
 
         @Test
+        @DisplayName("USER 手写记忆永不过期（与 compactMemories 淘汰口径一致）")
+        void purgeKeepsUserEntriesPastTtl() throws Exception {
+            MemdirService service = new MemdirService(tempDir);
+
+            Instant expired = Instant.now().minus(Duration.ofDays(91));
+            String content = String.format(
+                    "<!-- source:USER time:%s category:preference -->\n用户 90 天前写下的长期偏好，不许删\n\n"
+                  + "<!-- source:AUTO time:%s category:semantic -->\n过期的自动记忆",
+                    expired, expired);
+            Files.writeString(tempDir.resolve(MemdirService.ENTRYPOINT_NAME), content);
+
+            int purged = service.purgeExpiredMemories();
+            assertTrue(purged >= 1, "过期的 AUTO 记忆应被清理: purged=" + purged);
+            String remaining = service.readMemories();
+            assertTrue(remaining.contains("用户 90 天前写下的长期偏好"),
+                    "USER 条目不得因时间过期被静默删除");
+            assertFalse(remaining.contains("过期的自动记忆"), "AUTO 条目应正常清理");
+        }
+
+        @Test
         @DisplayName("未过期记忆保留")
         void retainNonExpiredMemories() throws Exception {
             MemdirService service = new MemdirService(tempDir);
