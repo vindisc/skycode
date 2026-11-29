@@ -107,6 +107,8 @@ export interface DevTaskPendingInteraction {
   options: Array<{ optionId: string; decision: string; scope: string }>;
   operationHash: string;
   protocolVersion: number;
+  /** 乐观锁版本：提交决定时回传，后端 version CAS 校验（旧视图缺省按 0 处理）。 */
+  version: number;
   deliveryGeneration: number;
   decisionDeadlineAt: number;
 }

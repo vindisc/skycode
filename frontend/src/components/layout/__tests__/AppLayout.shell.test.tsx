@@ -21,8 +21,7 @@ vi.mock('../Sidebar', () => ({
 vi.mock('../Inspector', () => ({ Inspector: () => <div data-testid="old-inspector" /> }));
 vi.mock('../StatusBar', () => ({ StatusBar: () => <div data-testid="old-statusbar" /> }));
 vi.mock('../Header', () => ({
-  Header: ({ sessionNavHidden }: { sessionNavHidden?: boolean }) => <div data-testid="app-header" data-shell={sessionNavHidden ? 'devtask' : 'default'} />,
-}));
+  Header: () => <div data-testid="app-header" />,}));
 vi.mock('@/components/input/PromptInput/MobileComposerNavigation', () => ({
   MobileComposerNavigation: () => <div data-testid="mobile-composer-nav" />,
 }));
@@ -41,7 +40,7 @@ describe('AppLayout shell 变体', () => {
     expect(screen.getByTestId('old-inspector')).toBeInTheDocument();
     expect(screen.getByTestId('old-statusbar')).toBeInTheDocument();
     expect(screen.getByTestId('main-content')).toBeInTheDocument();
-    expect(screen.getByTestId('app-header')).toHaveAttribute('data-shell', 'default');
+    expect(screen.getByTestId('app-header')).toBeInTheDocument();
   });
 
   it('devtask：旧 Sidebar/Inspector/StatusBar 均不渲染，主内容独占', () => {

@@ -37,23 +37,23 @@ const STATUS_LABEL: Record<DevTaskStageStatus, string> = {
 const NODE_FILL: Record<DevTaskStageStatus, { fill: string; stroke: string; text: string }> = {
   pending: { fill: 'var(--v2-bg-surface)', stroke: 'var(--v2-border-hairline)', text: 'var(--v2-text-2)' },
   running: { fill: 'var(--v2-accent-soft)', stroke: 'var(--v2-accent)', text: 'var(--v2-accent)' },
-  waiting_approval: { fill: 'var(--v2-status-warn-soft)', stroke: 'var(--v2-status-warn)', text: 'var(--v2-status-warn)' },
-  blocked: { fill: 'var(--v2-status-err-soft)', stroke: 'var(--v2-status-err)', text: 'var(--v2-status-err)' },
-  failed: { fill: 'var(--v2-status-err-soft)', stroke: 'var(--v2-status-err)', text: 'var(--v2-status-err)' },
-  passed: { fill: 'var(--v2-status-ok-soft)', stroke: 'var(--v2-status-ok)', text: 'var(--v2-status-ok)' },
+  waiting_approval: { fill: 'var(--v2-warn-soft)', stroke: 'var(--v2-warn)', text: 'var(--v2-warn)' },
+  blocked: { fill: 'var(--v2-err-soft)', stroke: 'var(--v2-err)', text: 'var(--v2-err)' },
+  failed: { fill: 'var(--v2-err-soft)', stroke: 'var(--v2-err)', text: 'var(--v2-err)' },
+  passed: { fill: 'var(--v2-ok-soft)', stroke: 'var(--v2-ok)', text: 'var(--v2-ok)' },
   skipped: { fill: 'var(--v2-bg-sunken)', stroke: 'var(--v2-border-hairline)', text: 'var(--v2-text-3)' },
 };
 
 const GATE_META: Record<GateView['state'], { label: string; stroke: string; fill: string; text: string }> = {
   unreached: { label: '未到达', stroke: 'var(--v2-border-hairline)', fill: 'var(--v2-bg-surface)', text: 'var(--v2-text-3)' },
-  'pending-judgment': { label: '待判断', stroke: 'var(--v2-status-warn)', fill: 'var(--v2-status-warn-soft)', text: 'var(--v2-status-warn)' },
-  yes: { label: '是', stroke: 'var(--v2-status-ok)', fill: 'var(--v2-status-ok-soft)', text: 'var(--v2-status-ok)' },
+  'pending-judgment': { label: '待判断', stroke: 'var(--v2-warn)', fill: 'var(--v2-warn-soft)', text: 'var(--v2-warn)' },
+  yes: { label: '是', stroke: 'var(--v2-ok)', fill: 'var(--v2-ok-soft)', text: 'var(--v2-ok)' },
   no: { label: '否', stroke: 'var(--v2-border-outline)', fill: 'var(--v2-bg-sunken)', text: 'var(--v2-text-3)' },
 };
 
 const EDGE_COLOR: Record<EdgeState, string> = {
   idle: 'var(--v2-border-hairline)',
-  done: 'var(--v2-status-ok)',
+  done: 'var(--v2-ok)',
   active: 'var(--v2-accent)',
 };
 
@@ -239,7 +239,7 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
         {edgePath(`M ${MX} ${Y.testExecution + NH / 2} L ${MX} ${Y.acceptance - NH / 2}`, passEdge)}
         {repair.visible && (
           <path d={`M ${MX + NW / 2} ${Y.testExecution - 10} L 322 ${Y.testExecution - 14} L 322 ${Y.testExecution - 32} L ${MX + NW / 2} ${Y.testExecution - 28}`}
-                fill="none" stroke="var(--v2-status-err)" strokeWidth={repair.state === 'active' ? 2 : 1.4}
+                fill="none" stroke="var(--v2-err)" strokeWidth={repair.state === 'active' ? 2 : 1.4}
                 strokeDasharray="3 3" className={repair.state === 'active' ? 'motion-safe:animate-pulse' : undefined} />
         )}
         <path d={`M ${MX + NW / 2} ${Y.testExecution + 14} L ${HX - 56} ${HY - 14} L ${HX - 56} ${HY}`}
@@ -250,13 +250,13 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
               strokeDasharray={humanEdge === 'idle' ? '4 3' : undefined} />
 
         {/* 边标签 */}
-        {edgeText('是', MX + 14, (Y.gate1 + Y.design) / 2, 'var(--v2-status-ok)', 'start')}
-        {edgeText('是', MX + 14, (Y.gate2 + Y.test_plan) / 2, 'var(--v2-status-ok)', 'start')}
+        {edgeText('是', MX + 14, (Y.gate1 + Y.design) / 2, 'var(--v2-ok)', 'start')}
+        {edgeText('是', MX + 14, (Y.gate2 + Y.test_plan) / 2, 'var(--v2-ok)', 'start')}
         {edgeText(gateDesign.state === 'no' ? '否·确认跳过' : '否', BX + 5, (Y.gate1 + Y.implementation) / 2, 'var(--v2-text-3)', 'start')}
         {edgeText(gateTestPlan.state === 'no' ? '否·确认跳过' : '否', BX + 5, (Y.gate2 + Y.testExecution) / 2, 'var(--v2-text-3)', 'start')}
-        {edgeText('通过', MX + 14, (Y.testExecution + Y.acceptance) / 2 - 12, 'var(--v2-status-ok)', 'start')}
-        {repair.visible && edgeText(repair.label, 244, Y.testExecution - 42, 'var(--v2-status-err)')}
-        {edgeText('轮数上限·转人工', HX - 62, Y.testExecution + 36, 'var(--v2-status-warn)')}
+        {edgeText('通过', MX + 14, (Y.testExecution + Y.acceptance) / 2 - 12, 'var(--v2-ok)', 'start')}
+        {repair.visible && edgeText(repair.label, 244, Y.testExecution - 42, 'var(--v2-err)')}
+        {edgeText('轮数上限·转人工', HX - 62, Y.testExecution + 36, 'var(--v2-warn)')}
 
         {/* 开始节点 */}
         <rect x={MX - 34} y={Y.start - 10} width={68} height={20} rx={10}
@@ -285,13 +285,13 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
            onKeyDown={onActivate(() => byKey('acceptance') && onSelectNode({ kind: 'stage', stageId: byKey('acceptance')!.id }))}
            className="cursor-pointer outline-none">
           <rect x={HX - 52} y={HY - 20} width={104} height={40} rx={4}
-                fill={humanEdge !== 'idle' ? 'var(--v2-status-warn-soft)' : 'var(--v2-bg-sunken)'}
-                stroke={humanEdge !== 'idle' ? 'var(--v2-status-warn)' : 'var(--v2-border-hairline)'}
+                fill={humanEdge !== 'idle' ? 'var(--v2-warn-soft)' : 'var(--v2-bg-sunken)'}
+                stroke={humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-border-hairline)'}
                 strokeWidth={1.2} />
           <text x={HX} y={HY - 2} textAnchor="middle" fontSize={10}
-                fill={humanEdge !== 'idle' ? 'var(--v2-status-warn)' : 'var(--v2-text-3)'}>人工确认</text>
+                fill={humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-text-3)'}>人工确认</text>
           <text x={HX} y={HY + 11} textAnchor="middle" fontSize={8}
-                fill={humanEdge !== 'idle' ? 'var(--v2-status-warn)' : 'var(--v2-text-3)'}>例外/轮数上限</text>
+                fill={humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-text-3)'}>例外/轮数上限</text>
         </g>
       </svg>
       <p className="mt-1 shrink-0 text-[11px] leading-relaxed text-t3">
@@ -307,7 +307,7 @@ function truncate(text: string, max: number): string {
 
 function nodeTextClass(status: DevTaskStageStatus): string {
   switch (status) {
-    case 'running': return 'border-accent2 bg-accent2soft text-accent2strong dark:text-accent2';
+    case 'running': return 'border-accent2 bg-accent2-soft text-accent2-strong dark:text-accent2';
     case 'waiting_approval': return 'border-warn/60 bg-warnsoft text-warnstrong dark:text-warn';
     case 'blocked':
     case 'failed': return 'border-err/60 bg-errsoft text-errstrong dark:text-err';

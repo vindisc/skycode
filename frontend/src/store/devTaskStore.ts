@@ -37,6 +37,10 @@ interface DevTaskState {
   currentTaskId: string | null;
   detail: DevTaskDetail | null;
   detailLoading: boolean;
+  /** openTask 失败原因（区别于 404 的「不存在」）；成功打开后清空。 */
+  openError: string | null;
+  /** openError 对应的 HTTP 状态码（404 → UI 显示「任务不存在」，其余显示可重试的失败）。 */
+  openErrorStatus: number | null;
   openTask: (taskId: string) => Promise<void>;
   closeTask: () => void;
   refreshDetail: () => Promise<void>;
@@ -68,10 +72,21 @@ interface DevTaskState {
 let artifactGeneration = 0;
 let artifactDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** 仅供测试：复位模块级代次与去抖句柄。 */
+/** 时间线补取单飞：同任务并发调用合并，完成后按需补一次（防同游标重复追加）。 */
+let eventsInflight: { taskId: string; promise: Promise<void> } | null = null;
+let eventsPendingRerun = false;
+
+/** 事件分页页大小（与 devTaskApi.events 默认值一致，作翻页终止判据）。 */
+export const EVENTS_PAGE_SIZE = 100;
+/** 分页拉齐的页数上限（100 条/页 × 50 页 = 5000 条，防御性上限）。 */
+const EVENTS_MAX_PAGES = 50;
+
+/** 仅供测试：复位模块级代次、去抖句柄与时间线单飞状态。 */
 export function resetArtifactsRefreshState(): void {
   artifactGeneration = 0;
   if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
+  eventsInflight = null;
+  eventsPendingRerun = false;
 }
 
 export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
@@ -80,7 +95,7 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   closePanel: () => {
     if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
     artifactGeneration += 1; // 让在途请求全部失效
-    set({ panelActive: false, currentTaskId: null, detail: null, events: [], approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
+    set({ panelActive: false, currentTaskId: null, detail: null, events: [], latestSeq: 0, openError: null, openErrorStatus: null, approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
   },
 
   tasks: [],
@@ -99,11 +114,13 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   currentTaskId: null,
   detail: null,
   detailLoading: false,
+  openError: null,
+  openErrorStatus: null,
   openTask: async (taskId) => {
     // 打开新任务即让旧任务在途产物响应失效
     artifactGeneration += 1;
     if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
-    set({ currentTaskId: taskId, detailLoading: true, events: [], approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
+    set({ currentTaskId: taskId, detailLoading: true, openError: null, openErrorStatus: null, events: [], latestSeq: 0, approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
     try {
       const detail = await devTaskApi.detail(taskId);
       if (get().currentTaskId !== taskId) return;
@@ -116,13 +133,16 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
       ]);
     } catch (e) {
       if (get().currentTaskId !== taskId) return;
-      set({ detailLoading: false, actionError: e instanceof Error ? e.message : '打开任务失败' });
+      const message = e instanceof Error ? e.message : '打开任务失败';
+      const status = typeof (e as { status?: unknown })?.status === 'number'
+        ? (e as { status: number }).status : null;
+      set({ detailLoading: false, openError: message, openErrorStatus: status, actionError: message });
     }
   },
   closeTask: () => {
     artifactGeneration += 1;
     if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
-    set({ currentTaskId: null, detail: null, events: [], approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
+    set({ currentTaskId: null, detail: null, events: [], latestSeq: 0, openError: null, openErrorStatus: null, approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
   },
   refreshDetail: async () => {
     const { currentTaskId } = get();
@@ -136,14 +156,47 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   events: [],
   latestSeq: 0,
   loadEventsAfter: async (taskId, afterSeq) => {
-    try {
-      const result = await devTaskApi.events(taskId, afterSeq);
-      if (get().currentTaskId !== taskId) return;
-      set(state => ({
-        events: afterSeq === 0 ? result.events : [...state.events, ...result.events],
-        latestSeq: Math.max(result.latestSeq, afterSeq),
-      }));
-    } catch { /* 断线补取失败下次再试 */ }
+    // 同任务已有在途补取：合并为一次，完成后按新游标补拉（两条推送同窗口到达时只追加一份）
+    if (eventsInflight?.taskId === taskId) {
+      eventsPendingRerun = true;
+      await eventsInflight.promise;
+      return;
+    }
+    eventsPendingRerun = false;
+    const promise = (async () => {
+      try {
+        const collected = new Map<number, DevTaskEventView>();
+        let cursor = afterSeq;
+        let responseLatestSeq = afterSeq;
+        for (let page = 0; page < EVENTS_MAX_PAGES; page += 1) {
+          const result = await devTaskApi.events(taskId, cursor, EVENTS_PAGE_SIZE);
+          if (get().currentTaskId !== taskId) return;
+          result.events.forEach(e => collected.set(e.id, e));
+          responseLatestSeq = Math.max(responseLatestSeq, result.latestSeq);
+          if (result.events.length < EVENTS_PAGE_SIZE) break;
+          const next = Math.max(...result.events.map(e => e.seq));
+          if (next <= cursor) break; // 无进展即终止，防游标异常时死循环
+          cursor = next;
+        }
+        if (get().currentTaskId !== taskId) return;
+        set(state => {
+          const merged = new Map<number, DevTaskEventView>();
+          state.events.forEach(e => merged.set(e.id, e));
+          collected.forEach((e, id) => merged.set(id, e));
+          const events = [...merged.values()].sort((a, b) => a.seq - b.seq);
+          const maxSeq = events.length > 0 ? events[events.length - 1].seq : afterSeq;
+          return { events, latestSeq: Math.max(afterSeq, maxSeq, responseLatestSeq) };
+        });
+      } catch { /* 断线补取失败下次再试 */ }
+    })().finally(() => {
+      eventsInflight = null;
+      if (eventsPendingRerun && get().currentTaskId === taskId) {
+        eventsPendingRerun = false;
+        void get().loadEventsAfter(taskId, get().latestSeq);
+      }
+    });
+    eventsInflight = { taskId, promise };
+    await promise;
   },
 
   approvals: [],

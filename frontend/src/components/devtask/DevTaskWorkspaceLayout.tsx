@@ -21,7 +21,7 @@ export function DevTaskWorkspaceLayout({ overview, navigator, workflow, workflow
     // 单列时整页滚动；三栏时锁住外层，由中央列独立滚动
     <div className="min-h-0 flex-1 overflow-y-auto min-[1440px]:overflow-hidden">
       <div className="grid items-start gap-4 p-4
-        min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:grid-rows-1 min-[1440px]:items-stretch min-[1440px]:overflow-hidden
+        min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:grid-rows-[auto_minmax(0,1fr)] min-[1440px]:items-stretch min-[1440px]:overflow-hidden
         min-[1440px]:grid-cols-[minmax(230px,280px)_minmax(520px,1fr)_minmax(340px,420px)]">
         {/* 左上：任务概览（单列第 1；三栏左列上区，自然高度） */}
         <div className="min-[1440px]:col-start-1 min-[1440px]:row-start-1 min-[1440px]:self-start">
@@ -34,17 +34,18 @@ export function DevTaskWorkspaceLayout({ overview, navigator, workflow, workflow
             {workflowBar}
           </section>
         </div>
-        {/* 中央：阶段工作区（三栏时唯一常驻纵向滚动区） */}
+        {/* 中央：阶段工作区（三栏时唯一常驻纵向滚动区，跨两行） */}
         <div className="flex min-w-0 flex-col gap-4
-          min-[1440px]:col-start-2 min-[1440px]:row-start-1 min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:overflow-y-auto">
+          min-[1440px]:col-start-2 min-[1440px]:row-start-1 min-[1440px]:row-span-2
+          min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:overflow-y-auto">
           {center}
         </div>
         {/* 左下：产物导航（三栏左列下区填满剩余高度；超量时内部滚动非常驻） */}
-        <div className="flex min-[1440px]:col-start-1 min-[1440px]:row-start-1 min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:flex-col min-[1440px]:self-stretch">
+        <div className="flex min-[1440px]:col-start-1 min-[1440px]:row-start-2 min-[1440px]:h-full min-[1440px]:min-h-0 min-[1440px]:flex-col min-[1440px]:self-stretch">
           <div className="flex min-h-0 flex-1 flex-col">{navigator}</div>
         </div>
-        {/* 宽屏右栏：完整流程图（固定常驻，SVG 按高度 fit） */}
-        <aside className="hidden min-[1440px]:col-start-3 min-[1440px]:row-start-1 min-[1440px]:block
+        {/* 宽屏右栏：完整流程图（固定常驻，SVG 按高度 fit，跨两行） */}
+        <aside className="hidden min-[1440px]:col-start-3 min-[1440px]:row-start-1 min-[1440px]:row-span-2 min-[1440px]:block
                           min-[1440px]:h-full min-[1440px]:min-h-0"
                aria-label="工作流">
           <section className="flex h-full min-h-0 flex-col rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-3">

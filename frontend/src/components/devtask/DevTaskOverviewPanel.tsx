@@ -2,14 +2,14 @@
  * 左上任务概览：标题/类型/状态/工作区/权限/修复上限，需求折叠展开。
  * 不承担阶段导航（由工作流图统一负责）。
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useDevTaskStore } from '../../store/devTaskStore';
 import { DEV_TASK_STATUS_LABELS } from '../../types/devtask';
 
 const STATUS_BADGE: Record<string, string> = {
   draft: 'bg-sunken2 text-t3',
   ready: 'bg-sunken2 text-t2',
-  in_progress: 'bg-accent2soft text-accent2strong dark:text-accent2',
+  in_progress: 'bg-accent2-soft text-accent2-strong dark:text-accent2',
   waiting_approval: 'bg-warnsoft text-warnstrong dark:text-warn',
   blocked: 'bg-errsoft text-errstrong dark:text-err',
   completed: 'bg-oksoft text-ok',
@@ -19,6 +19,14 @@ const STATUS_BADGE: Record<string, string> = {
 export function DevTaskOverviewPanel() {
   const detail = useDevTaskStore(s => s.detail);
   const [expanded, setExpanded] = useState(false);
+  // 以「实际被裁剪」为准渲染展开入口（line-clamp-4 在中文短文 60-90 字时同样裁剪，字数阈值不可靠）
+  const requirementRef = useRef<HTMLParagraphElement>(null);
+  const [clamped, setClamped] = useState(false);
+  useEffect(() => {
+    const el = requirementRef.current;
+    if (!el) { setClamped(false); return; }
+    setClamped(el.scrollHeight > el.clientHeight + 1);
+  }, [detail?.requirement, expanded]);
   if (!detail) return null;
 
   return (
@@ -35,10 +43,11 @@ export function DevTaskOverviewPanel() {
       </div>
       {detail.requirement && (
         <div className="mt-2">
-          <p className={`whitespace-pre-wrap text-xs text-t3 ${expanded ? '' : 'line-clamp-4'}`}>
+          <p ref={requirementRef}
+             className={`whitespace-pre-wrap text-xs text-t3 ${expanded ? '' : 'line-clamp-4'}`}>
             {detail.requirement}
           </p>
-          {detail.requirement.length > 100 && (
+          {(clamped || expanded) && (
             <button type="button" onClick={() => setExpanded(v => !v)}
                     className="mt-1 text-[11px] text-accent2 hover:underline">
               {expanded ? '收起需求' : '展开全文'}

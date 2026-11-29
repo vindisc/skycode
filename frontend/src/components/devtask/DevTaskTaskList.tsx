@@ -14,7 +14,7 @@ import {
 const STATUS_BADGE: Record<DevTaskStatus, string> = {
   draft: 'bg-sunken2 text-t3',
   ready: 'bg-sunken2 text-t2',
-  in_progress: 'bg-accent2soft text-accent2strong dark:text-accent2',
+  in_progress: 'bg-accent2-soft text-accent2-strong dark:text-accent2',
   waiting_approval: 'bg-warnsoft text-warnstrong dark:text-warn',
   blocked: 'bg-errsoft text-errstrong dark:text-err',
   completed: 'bg-oksoft text-ok',
@@ -89,6 +89,9 @@ export function DevTaskTaskList() {
             </li>
           ))}
         </ul>
+        {tasks.length >= 50 && (
+          <p className="text-[11px] text-t3">仅显示最近 50 个任务，更早的任务请用工作台从工作区目录进入。</p>
+        )}
       </div>
 
       {creating && <NewTaskDialog onClose={() => setCreating(false)} />}
@@ -129,7 +132,7 @@ function NewTaskDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--v2-overlay2)] p-4"
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay2 p-4"
          role="dialog" aria-modal="true" aria-label="新建开发任务">
       <div className="w-full max-w-lg rounded-panel border border-[var(--v2-border-hairline)] bg-surfacev2 p-6 shadow-e3">
         <h3 className="text-xl font-semibold text-t1">新建开发任务</h3>

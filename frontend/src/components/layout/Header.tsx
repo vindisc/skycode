@@ -41,10 +41,9 @@ interface HeaderProps {
     onMenuClick?: () => void;
     showMenuButton?: boolean;
     /** 开发任务等非聊天外壳：隐藏旧会话导航（菜单/返回首页/会话标题/检查器入口），不改变其点击行为。 */
-    sessionNavHidden?: boolean;
 }
 
-export function Header({ onMenuClick, showMenuButton = false, sessionNavHidden = false }: HeaderProps) {
+export function Header({ onMenuClick, showMenuButton = false }: HeaderProps) {
     const { model, setModel } = useSessionStore();
     const { bridgeStatus } = useBridgeStore();
     const { openDialog } = useDialogStore();
@@ -97,9 +96,6 @@ export function Header({ onMenuClick, showMenuButton = false, sessionNavHidden =
 
     return (
         <header className="app-header relative h-[52px] border-b border-outline flex items-center px-2 md:px-2.5 shrink-0">
-            {sessionNavHidden ? (
-                <div className="flex md:hidden min-w-0 w-full items-center px-1" aria-label="非聊天模式" />
-            ) : (
             <div className="flex md:hidden min-w-0 w-full items-center gap-3 px-1" aria-label="当前会话信息">
                 <button type="button" onClick={onMenuClick} aria-label="打开会话列表" title="打开会话列表" className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm text-t2 hover:bg-hover2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent2-ink"><Menu size={20} /></button>
                 <div className="min-w-0 flex-1">
@@ -121,7 +117,6 @@ export function Header({ onMenuClick, showMenuButton = false, sessionNavHidden =
                     <BrandLogo className="h-8 w-8" />
                 </button>
             </div>
-            )}
             {/* 桌面：左段（平板的菜单键 / 左栏收起时的回首页），右段工具按钮组。
                 模型 / 权限 / 显示方式 / 会话状态的展示与切换都在输入框里，顶栏不再重复 */}
             <div className="hidden md:flex flex-1 items-center justify-between">
@@ -137,12 +132,10 @@ export function Header({ onMenuClick, showMenuButton = false, sessionNavHidden =
                     )}
                     {/* ≥1024px 时品牌与回首页在左栏顶部的品牌行，这里的按钮由样式隐藏，只在左栏收起时露出；
                         没有常驻侧栏的平板一直显示 */}
-                    {!sessionNavHidden && (
                     <button type="button" onClick={clearSessionSelection} aria-label="返回首页" title="返回首页"
                         className="header-home flex h-8 w-8 shrink-0 items-center justify-center rounded-sm hover:bg-hover2 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-accent2-ring">
                         <BrandLogo className="h-5 w-5" />
                     </button>
-                    )}
                 </div>
 
                 {/* MCP / 记忆 / Skill / 设置：装在同一个带描边的按钮组里，组内用细分隔线隔开（悬停有名称提示） */}

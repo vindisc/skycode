@@ -34,7 +34,7 @@ export { pickFocusStage } from './stageSelection';
 
 const STAGE_STATUS_BADGE: Record<string, string> = {
   pending: 'bg-sunken2 text-t3',
-  running: 'bg-accent2soft text-accent2strong dark:text-accent2',
+  running: 'bg-accent2-soft text-accent2-strong dark:text-accent2',
   waiting_approval: 'bg-warnsoft text-warnstrong dark:text-warn',
   blocked: 'bg-errsoft text-errstrong dark:text-err',
   passed: 'bg-oksoft text-ok',
@@ -50,12 +50,21 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
 }) {
   const detail = useDevTaskStore(s => s.detail);
   const loading = useDevTaskStore(s => s.detailLoading);
+  const openError = useDevTaskStore(s => s.openError);
+  const openErrorStatus = useDevTaskStore(s => s.openErrorStatus);
+  const openTask = useDevTaskStore(s => s.openTask);
+  const currentTaskId = useDevTaskStore(s => s.currentTaskId);
   const closeTask = useDevTaskStore(s => s.closeTask);
   const refreshDetail = useDevTaskStore(s => s.refreshDetail);
   const actionError = useDevTaskStore(s => s.actionError);
   const setActionError = useDevTaskStore(s => s.setActionError);
   const [busy, setBusy] = useState(false);
   const [secondaryTab, setSecondaryTab] = useState<'timeline' | 'artifacts'>('timeline');
+  // 无归属阶段的产物（阶段行被删后 stageId 为空）无法在工作区定位 → 打开「资料历史」
+  const focusWithoutStage = artifactFocus !== null && artifactFocus.stageId === '';
+  useEffect(() => {
+    if (focusWithoutStage) setSecondaryTab('artifacts');
+  }, [focusWithoutStage]);
 
   const stages = detail?.stages ?? [];
   const focusStage = useMemo(() => pickFocusStage(stages), [stages]);
@@ -89,10 +98,20 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
   if (!detail) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3">
-        <p className="text-15 text-t2">任务不存在或已删除</p>
-        <button type="button" onClick={closeTask} className="panel-control min-h-9 rounded-sm px-4 text-13">
-          返回任务中心
-        </button>
+        {openError && openErrorStatus !== 404
+          ? <p className="text-15 text-errstrong dark:text-err">任务加载失败：{openError}</p>
+          : <p className="text-15 text-t2">任务不存在或已删除</p>}
+        <div className="flex gap-2">
+          {openError && openErrorStatus !== 404 && currentTaskId && (
+            <button type="button" onClick={() => void openTask(currentTaskId)}
+                    className="panel-control min-h-9 rounded-sm px-4 text-13">
+              重试
+            </button>
+          )}
+          <button type="button" onClick={closeTask} className="panel-control min-h-9 rounded-sm px-4 text-13">
+            返回任务中心
+          </button>
+        </div>
       </div>
     );
   }
@@ -148,7 +167,11 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
                   : '按流程顺序推进；查看其他阶段请在右侧流程图选择。'}
               </p>
               {taskTerminal && (
-                <button type="button" onClick={() => run('归档', () => devTaskApi.archive(detail.id))}
+                <button type="button"
+                        onClick={() => run('归档', async () => {
+                          await devTaskApi.archive(detail.id);
+                          closeTask(); // 归档成功回任务中心（列表不含已归档任务，不再二次点击报冲突）
+                        })}
                         className="panel-control min-h-9 rounded-sm px-3 text-13 text-t3">
                   归档任务
                 </button>
@@ -187,11 +210,12 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
                 stage={selectedStage}
                 busy={busy || !!runningStage || taskTerminal}
                 focusArtifactId={artifactFocus?.stageId === selectedStage.id ? artifactFocus.artifactId : null}
-                onSkip={stageId => run('跳过阶段', async () => {
+                focusNonce={artifactFocus?.stageId === selectedStage.id ? artifactFocus.nonce : 0}
+                onSkip={stageId => {
                   const reason = window.prompt('跳过理由（必填，用于审计）');
-                  if (!reason || !reason.trim()) throw new Error('必须填写跳过理由');
-                  await devTaskApi.skipStage(detail.id, stageId, reason.trim());
-                })}
+                  if (!reason || !reason.trim()) return; // 取消/未填理由：静默返回，不算失败
+                  void run('跳过阶段', () => devTaskApi.skipStage(detail.id, stageId, reason.trim()));
+                }}
                 onRetry={stageId => run('重试阶段', async () => {
                   await devTaskApi.retryStage(detail.id, stageId);
                   useDevTaskStore.getState().scheduleArtifactsRefresh(detail.id);
@@ -239,10 +263,11 @@ function GateNotice({ stage, currentStageKey }: {
 }
 
 /** 阶段工作区：状态行 + 操作 + 产物卡（类型分组、版本区分、支持外部焦点定位展开）。 */
-function StageWorkspace({ stage, busy, focusArtifactId, onSkip, onRetry }: {
+function StageWorkspace({ stage, busy, focusArtifactId, focusNonce, onSkip, onRetry }: {
   stage: DevTaskStageView;
   busy: boolean;
   focusArtifactId: string | null;
+  focusNonce: number;
   onSkip: (stageId: string) => void;
   onRetry: (stageId: string) => void;
 }) {
@@ -324,7 +349,8 @@ function StageWorkspace({ stage, busy, focusArtifactId, onSkip, onRetry }: {
           <StageArtifactsEmpty stage={stage} hasAnyArtifacts={artifacts.length > 0} />
         )}
         {groups.map(([type, list]) => (
-          <ArtifactGroup key={type} type={type} artifacts={list} focusArtifactId={focusArtifactId} />
+          <ArtifactGroup key={type} type={type} artifacts={list}
+                         focusArtifactId={focusArtifactId} focusNonce={focusNonce} />
         ))}
       </div>
     </section>
@@ -352,25 +378,31 @@ function StageArtifactsEmpty({ stage, hasAnyArtifacts }: {
 }
 
 /** 同类型产物组：最新版本默认展开；外部焦点（产物导航点击）定位并展开。 */
-function ArtifactGroup({ type, artifacts, focusArtifactId }: {
+function ArtifactGroup({ type, artifacts, focusArtifactId, focusNonce }: {
   type: string;
   artifacts: DevTaskArtifactView[];
   focusArtifactId: string | null;
+  focusNonce: number;
 }) {
   // 注意 Set 构造器需要数组：new Set(string) 会把 id 拆成字符集
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () => new Set(artifacts[0]?.id ? [artifacts[0].id] : []));
   const groupRef = useRef<HTMLDivElement>(null);
 
-  // 焦点定位：导航点击的产物属于本组时展开并滚动到可见
+  // 焦点定位：导航点击的产物属于本组时展开并滚动到可见；
+  // 以 (artifactId, nonce) 记账——重复点击可重新定位，产物刷新不再把用户拽回去
+  const lastFocusRef = useRef('');
   useEffect(() => {
     if (!focusArtifactId) return;
+    const focusKey = `${focusArtifactId}#${focusNonce}`;
+    if (lastFocusRef.current === focusKey) return;
     if (!artifacts.some(a => a.id === focusArtifactId)) return;
+    lastFocusRef.current = focusKey;
     setExpandedIds(prev => new Set([...prev, focusArtifactId]));
     requestAnimationFrame(() => {
       groupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
-  }, [focusArtifactId, artifacts]);
+  }, [focusArtifactId, focusNonce, artifacts]);
 
   const toggle = (id: string) => setExpandedIds(prev => {
     const next = new Set(prev);
@@ -534,11 +566,15 @@ function PendingInteractionCard() {
   const detail = useDevTaskStore(s => s.detail);
   const removeInteraction = useDevTaskStore(s => s.removeInteraction);
   const [busy, setBusy] = useState(false);
+  const ackedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    // 弹出即 ACK（进入 5 分钟决定窗口）
+    // 弹出即 ACK（进入 5 分钟决定窗口）；按 (任务, 交互, 投递代次) 记账，detail 刷新不重发
     if (detail && pending.length > 0) {
       for (const interaction of pending) {
+        const ackKey = `${detail.id}:${interaction.interactionId}:${interaction.deliveryGeneration}`;
+        if (ackedRef.current.has(ackKey)) continue;
+        ackedRef.current.add(ackKey);
         ackDevTaskInteraction(detail.id, interaction.interactionId, interaction.deliveryGeneration);
       }
     }
@@ -552,7 +588,7 @@ function PendingInteractionCard() {
     setBusy(true);
     try {
       await devTaskApi.decideInteraction(detail.id, interactionId, {
-        expectedVersion: 0,
+        expectedVersion: interaction.version ?? 0,
         decision: allow ? 'allow' : 'deny',
         optionId,
         operationHash: interaction.operationHash,
@@ -738,6 +774,7 @@ function MessageComposer({ disabled }: { disabled: boolean }) {
   if (!detail) return null;
 
   const send = async () => {
+    if (busy || disabled) return;
     const content = text.trim();
     if (!content) return;
     setBusy(true);
