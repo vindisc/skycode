@@ -3,12 +3,26 @@
  * <p>
  * 不新建第二个 STOMP 客户端（单例互踢）；连接/重连恢复由 useStompSubscription 处理。
  * 订阅建立时发送 /app/devtask-subscribe 登记并触发滞留交互补投；断开时取消登记。
+ * 阶段结果类事件按类型过滤触发产物刷新（REST 权威列表），普通时间线事件不拉产物。
  */
 import { useEffect } from 'react';
 import { useStompSubscription } from './useStompSubscription';
-import { sendToServer } from '../api/stompClient';
+import { onStompConnect, sendToServer } from '../api/stompClient';
 import { useDevTaskStore } from '../store/devTaskStore';
 import type { DevTaskChannelEvent } from '../types/devtask';
+
+/** 会改变阶段产物集合的任务事件类型（集中定义，演进时补测试）。 */
+export const ARTIFACT_REFRESH_EVENT_TYPES: ReadonlySet<string> = new Set([
+  'stage_run_finished',
+  'stage_passed',
+  'stage_blocked',
+  'stage_reconciled',
+]);
+
+/** 纯函数：该事件是否应触发产物列表刷新（供单测直接覆盖）。 */
+export function shouldRefreshArtifacts(eventType: string | undefined): boolean {
+  return !!eventType && ARTIFACT_REFRESH_EVENT_TYPES.has(eventType);
+}
 
 export function useDevTaskChannel(taskId: string | null | undefined): void {
   const topic = taskId ? `/user/queue/devtask/${taskId}` : null;
@@ -20,10 +34,13 @@ export function useDevTaskChannel(taskId: string | null | undefined): void {
     const store = useDevTaskStore.getState();
     switch (envelope.type) {
       case 'devtask_event':
-        // 低延迟通知：直接补取该 seq 之后的事件（数据库为权威，天然去重）
+        // 低延迟通知：补取该 seq 之后的事件（数据库为权威，天然去重）
         void store.loadEventsAfter(envelope.taskId, store.latestSeq);
         void store.refreshDetail();
         void store.loadApprovals(envelope.taskId);
+        if (shouldRefreshArtifacts(envelope.eventType)) {
+          store.scheduleArtifactsRefresh(envelope.taskId);
+        }
         break;
       case 'devtask_interaction':
         void store.loadPendingInteractions(envelope.taskId);
@@ -37,14 +54,25 @@ export function useDevTaskChannel(taskId: string | null | undefined): void {
     }
   });
 
-  // 订阅登记/取消（连接未就绪时 sendToServer 返回 false——重连后组件重挂或事件驱动补拉）
+  // 订阅登记/取消 + 重连校准：连接重建后除重发订阅外，统一刷新一次任务数据
   useEffect(() => {
     if (!taskId) return;
-    const subscribe = () => {
+    const resubscribe = () => {
       sendToServer('/app/devtask-subscribe', { taskId, subscribe: true });
+      // 断线期间可能丢失阶段事件：以 REST 为权威整体校准一次
+      const store = useDevTaskStore.getState();
+      if (store.currentTaskId === taskId) {
+        void store.refreshDetail();
+        void store.loadEventsAfter(taskId, store.latestSeq);
+        void store.loadApprovals(taskId);
+        void store.loadPendingInteractions(taskId);
+        void store.loadArtifacts(taskId);
+      }
     };
-    subscribe();
+    resubscribe();
+    const offConnect = onStompConnect(resubscribe);
     return () => {
+      offConnect();
       sendToServer('/app/devtask-subscribe', { taskId, subscribe: false });
     };
   }, [taskId]);

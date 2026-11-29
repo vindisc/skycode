@@ -2,7 +2,7 @@
  * devTaskStore：面板开关、任务打开时拉取聚合数据、时间线增量合并（seq 游标语义）。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useDevTaskStore } from '../devTaskStore';
+import { useDevTaskStore, resetArtifactsRefreshState } from '../devTaskStore';
 import type { DevTaskDetail } from '../../types/devtask';
 
 const detail: DevTaskDetail = {
@@ -25,6 +25,7 @@ const fetchMock = vi.fn();
 
 describe('devTaskStore', () => {
   beforeEach(() => {
+    resetArtifactsRefreshState();
     vi.stubGlobal('fetch', fetchMock);
     fetchMock.mockReset();
     useDevTaskStore.getState().closePanel();
@@ -86,5 +87,69 @@ describe('devTaskStore', () => {
     expect(s.panelActive).toBe(false);
     expect(s.currentTaskId).toBeNull();
     expect(s.events).toHaveLength(0);
+  });
+});
+
+describe('devTaskStore 产物刷新', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+    resetArtifactsRefreshState();
+    useDevTaskStore.getState().closePanel();
+    useDevTaskStore.setState({
+      tasks: [], events: [], latestSeq: 0, approvals: [], artifacts: [],
+      artifactsRefreshing: false, artifactsError: null,
+      pendingInteractions: [], actionError: null,
+    });
+  });
+
+  const artifact = (id: string, version: number) => ({
+    id, stageId: 'st1', artifactType: 'requirement_summary', title: `产物 v${version}`,
+    content: '正文', contentType: 'markdown', version, createdAt: '2026-11-29T00:00:00Z',
+  });
+
+  it('乱序响应只应用最新代次', async () => {
+    useDevTaskStore.setState({ currentTaskId: 't1', artifacts: [] });
+    let resolveOld!: (v: Response) => void;
+    const oldRequest = new Promise<Response>(r => { resolveOld = r; });
+    fetchMock.mockImplementationOnce(() => oldRequest);           // 旧请求（先发）
+    fetchMock.mockResolvedValueOnce(jsonResponse([artifact('new', 2)])); // 新请求（后发先回）
+
+    const first = useDevTaskStore.getState().loadArtifacts('t1');
+    const second = useDevTaskStore.getState().loadArtifacts('t1');
+    await second;
+    resolveOld(jsonResponse([artifact('old', 1)]));
+    await first;
+
+    // 旧响应不得覆盖新响应
+    expect(useDevTaskStore.getState().artifacts.map(a => a.id)).toEqual(['new']);
+  });
+
+  it('刷新失败保留旧数据并记录错误', async () => {
+    useDevTaskStore.setState({ currentTaskId: 't1', artifacts: [artifact('keep', 1) as never] });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: { code: 'X', message: '网络错误' } }, 503));
+
+    await useDevTaskStore.getState().loadArtifacts('t1');
+
+    const s = useDevTaskStore.getState();
+    expect(s.artifacts).toHaveLength(1);
+    expect(s.artifacts[0].id).toBe('keep');
+    expect(s.artifactsError).toContain('网络错误');
+    expect(s.artifactsRefreshing).toBe(false);
+  });
+
+  it('迟到响应不污染切换后的新任务', async () => {
+    useDevTaskStore.setState({ currentTaskId: 't1', artifacts: [] });
+    let resolveLate!: (v: Response) => void;
+    const lateRequest = new Promise<Response>(r => { resolveLate = r; });
+    fetchMock.mockImplementationOnce(() => lateRequest);
+
+    const late = useDevTaskStore.getState().loadArtifacts('t1');
+    // 请求在途时切换任务
+    useDevTaskStore.setState({ currentTaskId: 't2', artifacts: [] });
+    resolveLate(jsonResponse([artifact('t1-artifact', 1)]));
+    await late;
+
+    expect(useDevTaskStore.getState().artifacts).toHaveLength(0);
   });
 });

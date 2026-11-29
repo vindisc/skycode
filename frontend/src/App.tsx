@@ -524,7 +524,7 @@ function App() {
   if (devTaskPanelActive) {
     // 新模式：整面替换为开发任务工作台；退出即回到原聊天状态（不迁移、不重置）
     return (
-      <AppLayout>
+      <AppLayout shell="devtask">
         <DevTaskWorkbench />
       </AppLayout>
     );

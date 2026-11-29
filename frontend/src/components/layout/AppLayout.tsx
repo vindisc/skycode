@@ -22,9 +22,16 @@ import { MobileStatusBar } from '@/components/apos/MobileStatusBar';
 
 interface AppLayoutProps {
     children: React.ReactNode;
+    /**
+     * 布局变体：default（聊天，现状不变）| devtask（开发任务外壳）。
+     * devtask 下不渲染旧 Sidebar、旧 Inspector、旧聊天移动导航与状态条，
+     * 主内容独占全部工作区宽度；Header 隐藏旧会话导航但保留全局工具与连接反馈。
+     */
+    shell?: 'default' | 'devtask';
 }
 
-export function AppLayout({ children }: AppLayoutProps) {
+export function AppLayout({ children, shell = 'default' }: AppLayoutProps) {
+    const isDevTaskShell = shell === 'devtask';
     // 手机和平板共用会话列表入口，≥1024px 保留桌面侧栏。
     const { isMobile, isTablet } = useResponsive();
     const compactNavigation = isMobile || isTablet;
@@ -91,23 +98,24 @@ export function AppLayout({ children }: AppLayoutProps) {
     return (
         <div className="app-root app-workspace flex flex-col bg-app2 overflow-hidden">
             {/* Header */}
-            <Header 
-                onMenuClick={openSessionList}
-                showMenuButton={compactNavigation}
+            <Header
+                onMenuClick={isDevTaskShell ? undefined : openSessionList}
+                showMenuButton={compactNavigation && !isDevTaskShell}
+                sessionNavHidden={isDevTaskShell}
             />
 
             {/* Main Layout */}
             <div className="app-body flex-1 min-h-0 flex overflow-hidden">
-                {/* Desktop Sidebar */}
-                {!compactNavigation && (
+                {/* Desktop Sidebar（devtask 外壳不渲染旧会话列表） */}
+                {!compactNavigation && !isDevTaskShell && (
                     <Sidebar className="app-panel shrink-0" />
                 )}
 
                 {/* Main Content Area */}
                 <main className="app-panel flex-1 min-h-0 flex flex-col min-w-0">
-                    {/* Content — 手机和平板菜单直接在主区打开会话列表 */}
+                    {/* Content — 手机和平板菜单直接在主区打开会话列表（devtask 外壳不经旧移动导航） */}
                     <div className="flex-1 min-h-0 overflow-hidden relative">
-                        {compactNavigation && mobileNavTab ? (
+                        {!isDevTaskShell && compactNavigation && mobileNavTab ? (
                             <div className="h-full flex flex-col">
                                 {mobileNavTab !== 'sessions' && <div className="flex items-center gap-1 h-11 px-1 border-b border-[var(--v2-border-hairline)] flex-shrink-0">
                                     <button
@@ -131,15 +139,15 @@ export function AppLayout({ children }: AppLayoutProps) {
                         )}
                     </div>
 
-                    {isMobile && mobileNavTab && <MobileComposerNavigation />}
-                    {/* StatusBar */}
-                    {isMobile && aposEnabled && mobileStatusEnabled
+                    {isMobile && mobileNavTab && !isDevTaskShell && <MobileComposerNavigation />}
+                    {/* StatusBar（会话上下文；devtask 外壳不渲染） */}
+                    {!isDevTaskShell && (isMobile && aposEnabled && mobileStatusEnabled
                         ? <MobileStatusBar />
-                        : !isMobile && <StatusBar />}
+                        : !isMobile && <StatusBar />)}
                 </main>
 
-                {/* 右侧检查器：当前会话的设置与运行信息 */}
-                {inspectorVisible && <Inspector className="app-panel w-80 shrink-0" />}
+                {/* 右侧检查器：当前会话的设置与运行信息（devtask 外壳不渲染旧 Inspector） */}
+                {inspectorVisible && !isDevTaskShell && <Inspector className="app-panel w-80 shrink-0" />}
             </div>
 
             {/* Connection Status Toast */}

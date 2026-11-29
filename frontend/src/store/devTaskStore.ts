@@ -1,8 +1,13 @@
 /**
- * 开发任务面板状态：模式开关 + 当前任务 + 时间线 + 审批 + 待授权。
+ * 开发任务面板状态：模式开关 + 当前任务 + 时间线 + 审批 + 待授权 + 产物。
  * <p>
  * 与聊天会话 store 完全隔离（新旧模式数据不互通）；WS 走独立任务队列
  * （useStompSubscription，不经过 /user/queue/messages 的 dispatch 白名单）。
+ * <p>
+ * 产物刷新语义（防旧请求覆盖新请求、防闪回空态）：
+ * - 每次加载携带单调递增代次，仅当代次与 taskId 都匹配时才落库；
+ * - 刷新开始不清空已有产物，标记 refreshing；失败保留旧数据并记 error；
+ * - 连续触发合并为一次 trailing 去抖拉取（阶段完成事件不会长期不刷新）。
  */
 import { create } from 'zustand';
 import { devTaskApi, type DevTaskListResult } from '../api/devTaskApi';
@@ -14,6 +19,9 @@ import type {
   DevTaskPendingInteraction,
   DevTaskSummary,
 } from '../types/devtask';
+
+/** 产物去抖窗口：阶段事件密集时合并拉取。 */
+export const ARTIFACT_REFRESH_DEBOUNCE_MS = 300;
 
 interface DevTaskState {
   /** 开发任务面板是否激活（关闭即回到旧聊天工作台，互不迁移）。 */
@@ -41,7 +49,12 @@ interface DevTaskState {
   loadApprovals: (taskId: string) => Promise<void>;
 
   artifacts: DevTaskArtifactView[];
+  artifactsRefreshing: boolean;
+  artifactsError: string | null;
+  /** 立即刷新产物（带代次与归属校验）；UI 侧入口。 */
   loadArtifacts: (taskId: string) => Promise<void>;
+  /** 去抖刷新：阶段事件密集时合并为一次拉取。 */
+  scheduleArtifactsRefresh: (taskId: string) => void;
 
   pendingInteractions: DevTaskPendingInteraction[];
   loadPendingInteractions: (taskId: string) => Promise<void>;
@@ -51,10 +64,24 @@ interface DevTaskState {
   setActionError: (message: string | null) => void;
 }
 
+/** 模块级刷新代次与去抖句柄（store 重建也保持单调；测试经 resetArtifactsRefreshState 复位）。 */
+let artifactGeneration = 0;
+let artifactDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 仅供测试：复位模块级代次与去抖句柄。 */
+export function resetArtifactsRefreshState(): void {
+  artifactGeneration = 0;
+  if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
+}
+
 export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   panelActive: false,
   openPanel: () => { set({ panelActive: true }); void get().listTasks(); },
-  closePanel: () => set({ panelActive: false, currentTaskId: null, detail: null, events: [], approvals: [], artifacts: [], pendingInteractions: [] }),
+  closePanel: () => {
+    if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
+    artifactGeneration += 1; // 让在途请求全部失效
+    set({ panelActive: false, currentTaskId: null, detail: null, events: [], approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
+  },
 
   tasks: [],
   tasksLoading: false,
@@ -73,9 +100,13 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   detail: null,
   detailLoading: false,
   openTask: async (taskId) => {
-    set({ currentTaskId: taskId, detailLoading: true, events: [], approvals: [], artifacts: [], pendingInteractions: [] });
+    // 打开新任务即让旧任务在途产物响应失效
+    artifactGeneration += 1;
+    if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
+    set({ currentTaskId: taskId, detailLoading: true, events: [], approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
     try {
       const detail = await devTaskApi.detail(taskId);
+      if (get().currentTaskId !== taskId) return;
       set({ detail, detailLoading: false });
       await Promise.all([
         get().loadEventsAfter(taskId, 0),
@@ -84,10 +115,15 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
         get().loadPendingInteractions(taskId),
       ]);
     } catch (e) {
+      if (get().currentTaskId !== taskId) return;
       set({ detailLoading: false, actionError: e instanceof Error ? e.message : '打开任务失败' });
     }
   },
-  closeTask: () => set({ currentTaskId: null, detail: null, events: [], approvals: [], artifacts: [], pendingInteractions: [] }),
+  closeTask: () => {
+    artifactGeneration += 1;
+    if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
+    set({ currentTaskId: null, detail: null, events: [], approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
+  },
   refreshDetail: async () => {
     const { currentTaskId } = get();
     if (!currentTaskId) return;
@@ -119,11 +155,28 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   },
 
   artifacts: [],
+  artifactsRefreshing: false,
+  artifactsError: null,
   loadArtifacts: async (taskId) => {
+    const generation = ++artifactGeneration;
+    // 保留已有产物，只标记刷新中（防闪回 0 条）
+    set({ artifactsRefreshing: true, artifactsError: null });
     try {
       const artifacts = await devTaskApi.artifacts(taskId);
-      if (get().currentTaskId === taskId) set({ artifacts });
-    } catch { /* best-effort */ }
+      if (generation !== artifactGeneration || get().currentTaskId !== taskId) return;
+      set({ artifacts, artifactsRefreshing: false });
+    } catch (e) {
+      if (generation !== artifactGeneration || get().currentTaskId !== taskId) return;
+      // 失败保留旧数据，给出非阻断提示
+      set({ artifactsRefreshing: false, artifactsError: e instanceof Error ? e.message : '产物刷新失败' });
+    }
+  },
+  scheduleArtifactsRefresh: (taskId) => {
+    if (artifactDebounceTimer) clearTimeout(artifactDebounceTimer);
+    artifactDebounceTimer = setTimeout(() => {
+      artifactDebounceTimer = null;
+      if (get().currentTaskId === taskId) void get().loadArtifacts(taskId);
+    }, ARTIFACT_REFRESH_DEBOUNCE_MS);
   },
 
   pendingInteractions: [],
