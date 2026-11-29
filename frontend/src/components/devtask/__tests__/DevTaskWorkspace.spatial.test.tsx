@@ -3,6 +3,7 @@
  * 紧凑工具菜单（复用 dialogStore）、布局单 DOM。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { DevTaskWorkflowMap } from '../DevTaskWorkflowMap';
 import { DevTaskArtifactNavigator } from '../DevTaskArtifactNavigator';
@@ -41,7 +42,8 @@ describe('DevTaskWorkflowMap', () => {
     expect(screen.getByText(/受阻/)).toBeInTheDocument();
     // 选中态与提示语
     expect(screen.getByRole('button', { name: /^技术方案/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/决策在中央卡片提交/)).toBeInTheDocument();
+    expect(screen.queryByText(/决策在中央卡片提交/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("开发任务流程图")).toBeInTheDocument();
   });
 
   it('点击节点只切换查看（回调选中，不触发业务）', () => {
@@ -79,7 +81,7 @@ describe('DevTaskArtifactNavigator', () => {
 
   it('按阶段分组并显示类型/版本；点击定位回调', () => {
     const onFocus = vi.fn();
-    render(<DevTaskArtifactNavigator stages={STAGES} onFocusArtifact={onFocus} />);
+    render(<DevTaskArtifactNavigator stages={STAGES} focusStageId="s1" onFocusArtifact={onFocus} />);
     expect(screen.getByText('需求分析')).toBeInTheDocument(); // 分组头
     expect(screen.getByText('交付物').parentElement).toHaveTextContent('交付物（1）');
     expect(screen.queryByText(/地图 v1/)).not.toBeInTheDocument(); // 工作区地图是内部上下文
@@ -94,9 +96,23 @@ describe('DevTaskArtifactNavigator', () => {
     expect(onFocus).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1', stageId: 's1' }));
   });
 
+  it('本阶段/全部只切换侧栏列表，不影响中央产物选择', () => {
+    useDevTaskStore.setState({ artifacts: [
+      { id: 'a1', stageId: 's1', artifactType: 'requirement_summary', title: '需求摘要', content: 'x', contentType: 'markdown', version: 1, createdAt: '2026-11-29T00:00:00Z' },
+      { id: 'a3', stageId: 's3', artifactType: 'test_plan', title: '测试方案', content: '# 方案', contentType: 'markdown', version: 1, createdAt: '2026-11-29T00:00:00Z' },
+    ] as never });
+    const { container } = render(<DevTaskArtifactNavigator stages={STAGES} focusStageId="s1" onFocusArtifact={vi.fn()} />);
+    expect(screen.getByText('需求摘要')).toBeInTheDocument();
+    expect(screen.queryByText('测试方案')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '全部' }));
+    expect(screen.getByText('需求摘要')).toBeInTheDocument();
+    expect(screen.getByText('测试方案')).toBeInTheDocument();
+    expect(container.querySelector('article')).toBeNull();
+  });
+
   it('刷新失败保留数据并显示提示', () => {
     useDevTaskStore.setState({ artifactsError: '网络错误' });
-    render(<DevTaskArtifactNavigator stages={STAGES} onFocusArtifact={vi.fn()} />);
+    render(<DevTaskArtifactNavigator stages={STAGES} focusStageId="s1" onFocusArtifact={vi.fn()} />);
     expect(screen.getByText(/刷新失败：网络错误/)).toBeInTheDocument();
     expect(screen.getByText(/需求 v1/)).toBeInTheDocument();
   });
@@ -116,14 +132,14 @@ describe('DevTaskToolbarMenu', () => {
 
 describe('DevTaskWorkspaceLayout', () => {
   it('单 DOM：横向步骤与纵向图各一份，中央只渲染一次', () => {
-    let centerRenders = 0;
-    const Center = () => { centerRenders += 1; return <div data-testid="center-once" />; };
+    const Center = () => <div data-testid="center-once" />;
     render(
       <DevTaskWorkspaceLayout
         overview={<div data-testid="ov" />}
         navigator={<div data-testid="nav" />}
         workflow={<div data-testid="wf-vertical" />}
         workflowBar={<div data-testid="wf-bar" />}
+        centerRef={createRef<HTMLDivElement>()}
         center={<Center />} />,
     );
     expect(screen.getAllByTestId('center-once')).toHaveLength(1);

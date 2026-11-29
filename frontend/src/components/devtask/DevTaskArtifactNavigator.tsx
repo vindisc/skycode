@@ -21,11 +21,10 @@ const ARTIFACT_TYPE_SHORT: Record<string, string> = {
   progress_summary: '进度',
 };
 
-export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }: {
+export function DevTaskArtifactNavigator({ stages, focusStageId, onFocusArtifact }: {
   stages: DevTaskStageView[];
+  focusStageId: string | null;
   onFocusArtifact: (artifact: DevTaskArtifactView) => void;
-  /** 「查看全部产物」：在中央打开完整资料清单。 */
-  onShowAll?: () => void;
 }) {
   const artifacts = useDevTaskStore(s => s.artifacts);
   const refreshing = useDevTaskStore(s => s.artifactsRefreshing);
@@ -33,6 +32,7 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
   const loadArtifacts = useDevTaskStore(s => s.loadArtifacts);
   const currentTaskId = useDevTaskStore(s => s.currentTaskId);
   const [collapsedStages, setCollapsedStages] = useState<Set<string>>(new Set());
+  const [scope, setScope] = useState<'current' | 'all'>('current');
   const deliverables = useMemo(() => artifacts.filter(isUserDeliverableArtifact), [artifacts]);
 
   const grouped = useMemo(() => {
@@ -56,6 +56,10 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
     }
     return groups;
   }, [deliverables, stages]);
+  const visibleGroups = scope === 'current'
+    ? grouped.filter(group => focusStageId !== null && group.stage?.id === focusStageId)
+    : grouped;
+  const visibleCount = visibleGroups.reduce((sum, group) => sum + group.items.length, 0);
 
   const toggleStage = (stageId: string) => setCollapsedStages(prev => {
     const next = new Set(prev);
@@ -64,10 +68,10 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
   });
 
   return (
-    <section className="flex min-h-0 flex-col rounded-md border border-[var(--v2-border-hairline)] bg-surface2">
-      <header className="flex items-center gap-1.5 px-3 py-2 text-13">
+    <section className="flex min-h-0 flex-1 flex-col rounded-md border border-[var(--v2-border-hairline)] bg-surface2">
+      <header className="flex flex-wrap items-center gap-1.5 px-3 py-2 text-13">
         <span className="font-semibold text-t2">交付物</span>
-        <span className="text-xs text-t3">（{deliverables.length}）</span>
+        <span className="text-xs text-t3 tabular-nums">（{visibleCount}）</span>
         {refreshing && <Loader2 size={12} className="animate-spin text-t3" aria-label="刷新中" />}
         {currentTaskId && !refreshing && (
           <button type="button" onClick={() => void loadArtifacts(currentTaskId)}
@@ -82,17 +86,24 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
           刷新失败：{error}（以下为上次数据）
         </p>
       )}
-      <div className="flex flex-col pb-2">
-        {deliverables.length === 0 && !refreshing && !error && (
-          <p className="px-3 py-2 text-xs text-t3">阶段完成后，交付物会显示在这里</p>
-        )}
-        {onShowAll && deliverables.length > 0 && (
-          <button type="button" onClick={onShowAll}
-                  className="panel-control mx-2 mt-1 flex min-h-9 items-center justify-center gap-1 rounded-sm border border-[var(--v2-border-hairline)] text-xs text-t2">
-            查看全部交付物（{deliverables.length}）→
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
+        <div className="mx-2 mb-1 mt-1 flex rounded-sm bg-sunken2 p-0.5" role="group" aria-label="交付物范围">
+          <button type="button" aria-pressed={scope === 'current'} onClick={() => setScope('current')}
+                  className={`panel-control min-h-8 flex-1 rounded-sm px-2 text-xs ${scope === 'current' ? 'bg-surface2 font-medium text-t1 shadow-sm' : 'text-t3'}`}>
+            本阶段
           </button>
+          <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}
+                  className={`panel-control min-h-8 flex-1 rounded-sm px-2 text-xs ${scope === 'all' ? 'bg-surface2 font-medium text-t1 shadow-sm' : 'text-t3'}`}>
+            全部
+          </button>
+        </div>
+        {deliverables.length === 0 && !refreshing && !error && (
+          <p className="px-3 py-3 text-xs text-t3">当前还没有可审阅的交付物</p>
         )}
-        {grouped.map(({ stage, items }) => {
+        {deliverables.length > 0 && visibleCount === 0 && scope === 'current' && (
+          <p className="px-3 py-3 text-xs text-t3">本阶段暂无交付物</p>
+        )}
+        {visibleGroups.map(({ stage, items }) => {
           const key = stage?.id ?? 'none';
           const collapsed = collapsedStages.has(key);
           return (
@@ -111,14 +122,13 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
                     <li key={artifact.id}>
                       <button type="button"
                               onClick={() => onFocusArtifact(artifact)}
-                              className="panel-control flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-t2 hover:bg-hover2">
+                              className="panel-control flex min-h-9 w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs text-t2 hover:bg-hover2">
                         <FileText size={11} className="shrink-0 text-t3" aria-hidden />
                         <span className="min-w-0 flex-1 truncate" title={artifact.title}>
-                          {ARTIFACT_TYPE_SHORT[artifact.artifactType.replace(/_structured$/, '')] ?? '产物'}
-                          {' '}v{artifact.version}
-                          {artifact.artifactType.endsWith('_structured') ? '·结构化' : ''}
+                          <span className="block truncate">{artifact.title}</span>
+                          <span className="text-[11px] text-t3">{ARTIFACT_TYPE_SHORT[artifact.artifactType] ?? '交付物'} v{artifact.version}</span>
                         </span>
-                        {index === 0 && (
+                        {!items.slice(0, index).some(item => item.artifactType === artifact.artifactType) && (
                           <span className="shrink-0 rounded-full bg-oksoft px-1 py-px text-[10px] text-ok">新</span>
                         )}
                       </button>

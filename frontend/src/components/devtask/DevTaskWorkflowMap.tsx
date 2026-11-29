@@ -57,17 +57,17 @@ const EDGE_COLOR: Record<EdgeState, string> = {
   active: 'var(--v2-accent)',
 };
 
-// ── 固定布局坐标（viewBox 340 × 880，纵向主干 + 右侧旁路通道）──
+// ── 固定布局坐标（纵向主干 + 右侧旁路通道，按侧栏可视高度铺开）──
 const VB_W = 340;
-const VB_H = 880;
+const VB_H = 866;
 const MX = 148;
 const BX = 272;
 const HX = 274;
 const Y = {
-  start: 16, requirement: 66, gate1: 136, design: 206, implementation: 276,
-  gate2: 346, test_plan: 416, testExecution: 496, acceptance: 620,
+  start: 22, requirement: 92, gate1: 186, design: 278, implementation: 370,
+  gate2: 464, test_plan: 556, testExecution: 652, acceptance: 824,
 };
-const HY = 560;
+const HY = 728;
 const NW = 128;
 const NH = 44;
 
@@ -293,9 +293,6 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
                 style={{ fill: humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-text-2)' }}>例外/轮数上限</text>
         </g>
       </svg>
-      <p className="mt-1 shrink-0 text-[11px] leading-relaxed text-t3">
-        点击阶段或◇判断查看（决策在中央卡片提交）；「否」分支仅在服务端确认跳过后高亮。
-      </p>
     </div>
   );
 }

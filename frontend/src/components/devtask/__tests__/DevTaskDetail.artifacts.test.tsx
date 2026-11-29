@@ -80,6 +80,7 @@ describe('pickFocusStage 焦点优先级', () => {
     ];
     expect(pickFocusStage(stages)?.id).toBe('c'); // 下一个待执行优先于最近完成
     expect(pickFocusStage([stage('x', 'design', 'waiting_approval')])?.id).toBe('x');
+    expect(pickFocusStage([stage('run', 'implementation', 'running'), stage('approval', 'design', 'waiting_approval')])?.id).toBe('approval');
     expect(pickFocusStage([stage('y', 'test_execution', 'failed')])?.id).toBe('y');
     expect(pickFocusStage([stage('z', 'requirement', 'running')])?.id).toBe('z');
     expect(pickFocusStage([])).toBeNull();
@@ -108,10 +109,26 @@ describe('DevTaskDetail 产物区', () => {
     expect(screen.getByText(/2 个版本/)).toBeInTheDocument();
     expect(screen.queryByText('工作区地图')).not.toBeInTheDocument();
     expect(screen.queryByText(/结构化/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /需求摘要 v2/ }));
+    const artifactRow = screen.getByText('第二版正文').closest('li');
+    const artifactToggle = artifactRow?.querySelector('button');
+    expect(artifactToggle).not.toBeNull();
+    fireEvent.click(artifactToggle!);
     expect(screen.queryByText('第二版正文')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /需求摘要 v2/ }));
+    fireEvent.click(artifactToggle!);
     expect(screen.getByText('第二版正文')).toBeInTheDocument();
+  });
+
+  it('阶段待审批时隐藏开始入口，主操作展示审批入口', () => {
+    useDevTaskStore.setState({ approvals: [{
+      id: 'approval-1', stageId: 'st-design', approvalType: 'stage_result', status: 'pending',
+      payload: { hint: '请审阅技术方案' }, decision: null, reason: null, version: 1,
+      createdAt: '2026-11-29T00:00:00Z',
+    }] as never });
+    render(<Harness />);
+    expect(screen.getByText('技术方案 · 待你审批')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /开始：/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '查看审批' })).toBeInTheDocument();
+    expect(screen.getByText('请审阅技术方案')).toBeInTheDocument();
   });
 
   it('阶段已通过但无产物显示诊断空态（不是静默 0 条）', async () => {

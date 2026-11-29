@@ -4,7 +4,9 @@
  * 由 DevTaskWorkspaceLayout 按 ≥1440 三栏 / 中小屏单列流承载；整页唯一主纵向滚动容器；
  * 发言框固定底部、自动增高。查看选择（阶段/产物焦点）由 DevTaskWorkbench 提升持有。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   ChevronDown, ChevronRight, FileText, Loader2, Play,
   RefreshCw, RotateCcw, Send, ShieldQuestion, SkipForward,
@@ -60,6 +62,11 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
   const setActionError = useDevTaskStore(s => s.setActionError);
   const [busy, setBusy] = useState(false);
   const [secondaryTab, setSecondaryTab] = useState<'timeline' | 'artifacts'>('timeline');
+  const approvals = useDevTaskStore(s => s.approvals);
+  const centerScrollRef = useRef<HTMLDivElement>(null);
+  const approvalSectionRef = useRef<HTMLElement>(null);
+  const interactionSectionRef = useRef<HTMLElement>(null);
+  const pendingInteractions = useDevTaskStore(s => s.pendingInteractions);
   // 无归属阶段的产物（阶段行被删后 stageId 为空）无法在工作区定位 → 打开「资料历史」
   const focusWithoutStage = artifactFocus !== null && artifactFocus.stageId === '';
   useEffect(() => {
@@ -78,6 +85,16 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
   // 判断焦点：仅当显式选中 gate 节点时中央显示决策卡（不被兜底抢占）
   const selectedGate = selectedNode?.kind === 'gate' ? selectedNode.gateId : null;
   const selectStage = (stageId: string) => onSelectNode({ kind: 'stage', stageId });
+  const scrollCenterTo = (target: HTMLElement | null) => {
+    const container = centerScrollRef.current;
+    if (!container || !target) return;
+    if (container.scrollHeight <= container.clientHeight + 1) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+    container.scrollTo({ top: Math.max(0, top - container.clientHeight / 3), behavior: 'smooth' });
+  };
 
   const run = async (label: string, op: () => Promise<unknown>) => {
     setBusy(true);
@@ -118,17 +135,29 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
 
   const runningStage = stages.find(s => s.status === 'running');
   const taskTerminal = detail.status === 'completed' || detail.status === 'cancelled';
-  const canStart = !!focusStage && !busy && !runningStage && !taskTerminal
-    && focusStage.status !== 'passed' && focusStage.status !== 'skipped';
+  const pendingApprovals = approvals.filter(a => a.status === 'pending');
+  const hasPendingApproval = !taskTerminal && (pendingApprovals.length > 0 || detail.status === 'waiting_approval'
+    || stages.some(stage => stage.status === 'waiting_approval'));
+  const canStart = !!focusStage && !runningStage && !hasPendingApproval && !taskTerminal
+    && focusStage.status === 'pending';
+  const pendingApprovalStage = pendingApprovals.find(a => a.stageId)?.stageId;
+  const approvalStage = stages.find(stage => stage.id === pendingApprovalStage)
+    ?? stages.find(stage => stage.status === 'waiting_approval') ?? focusStage;
+  const approvalLabel = pendingApprovals.some(a => a.approvalType === 'completion') ? '任务完成确认'
+    : approvalStage ? DEV_TASK_STAGE_LABELS[approvalStage.stageKey] : '任务';
+  const openApproval = () => {
+    if (approvalStage) selectStage(approvalStage.id);
+    requestAnimationFrame(() => scrollCenterTo(approvalSectionRef.current));
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <DevTaskWorkspaceLayout
         /* ── 左栏 ── */
-        overview={<DevTaskOverviewPanel />}
+        overview={<DevTaskOverviewPanel onOpenApproval={openApproval} onOpenInteraction={() => scrollCenterTo(interactionSectionRef.current)} />}
         navigator={(
-            <DevTaskArtifactNavigator stages={stages} onFocusArtifact={onFocusArtifact}
-                                      onShowAll={() => setSecondaryTab('artifacts')} />
+            <DevTaskArtifactNavigator key={detail.id} stages={stages} focusStageId={selectedStage?.id ?? focusStage?.id ?? null}
+                                      onFocusArtifact={onFocusArtifact} />
           )}
         /* ── 右栏 ── */
         workflow={(
@@ -142,30 +171,51 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
                               onSelectNode={onSelectNode} orientation="horizontal" />
         )}
         /* ── 中央 ── */
+        centerRef={centerScrollRef}
         center={(
           <>
             {!detail.workspaceRoot && !taskTerminal && (
               <AssociateWorkspaceCard disabled={busy} onDone={() => void refreshDetail()} />
             )}
 
-            {/* 开始当前阶段：绑定焦点阶段（后端 startStage 启动第一个未完结阶段），常驻中央顶部 */}
-            <section className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-3">
-              <button
-                type="button"
-                disabled={!canStart}
-                onClick={() => focusStage && run('开始阶段', () => devTaskApi.start(detail.id))}
-                className="panel-control flex min-h-10 items-center gap-1.5 rounded-sm bg-accent2 px-4 text-13 font-medium text-white disabled:opacity-40"
-              >
-                <Play size={14} aria-hidden />
-                {runningStage ? `执行中：${DEV_TASK_STAGE_LABELS[runningStage.stageKey]}`
-                  : canStart && focusStage ? `开始：${DEV_TASK_STAGE_LABELS[focusStage.stageKey]}`
-                  : '没有可开始的阶段'}
-              </button>
-              <p className="min-w-0 flex-1 text-xs text-t3">
-                {runningStage ? '阶段执行中，等待完成或授权。'
-                  : detail.status === 'waiting_approval' ? '有待审批事项，处理见下方审批卡。'
-                  : '按流程顺序推进；查看其他阶段请在右侧流程图选择。'}
-              </p>
+            {/* 主操作随任务状态变化；审批优先于阶段启动 */}
+            <section className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-3" aria-live="polite">
+              {hasPendingApproval ? (
+                <>
+                  <span className="flex min-h-10 items-center gap-2 rounded-sm bg-warnsoft px-3 text-13 font-medium text-warnstrong dark:text-warn">
+                    {approvalLabel} · 待你审批
+                  </span>
+                  <button type="button" onClick={openApproval}
+                          className="panel-control min-h-10 rounded-sm bg-accent2 px-4 text-13 font-medium text-white">
+                    查看审批
+                  </button>
+                </>
+              ) : pendingInteractions.length > 0 && !taskTerminal ? (
+                <>
+                  <span className="px-2 text-13 font-medium text-warnstrong dark:text-warn">等待工具授权</span>
+                  <button type="button" onClick={() => {
+                    scrollCenterTo(interactionSectionRef.current);
+                  }} className="panel-control min-h-10 rounded-sm bg-accent2 px-4 text-13 font-medium text-white">查看授权</button>
+                </>
+              ) : runningStage ? (
+                <span className="flex min-h-10 items-center gap-2 px-2 text-13 font-medium text-accent2-strong dark:text-accent2">
+                  <Loader2 size={15} className="animate-spin" aria-hidden />正在进行：{DEV_TASK_STAGE_LABELS[runningStage.stageKey]}
+                </span>
+              ) : canStart && focusStage ? (
+                <button type="button" disabled={busy || !detail.workspaceRoot} onClick={() => void run('开始阶段', () => devTaskApi.start(detail.id))}
+                        className="panel-control flex min-h-10 items-center gap-1.5 rounded-sm bg-accent2 px-4 text-13 font-medium text-white disabled:opacity-40">
+                  {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />}开始：{DEV_TASK_STAGE_LABELS[focusStage.stageKey]}
+                </button>
+              ) : focusStage && (focusStage.status === 'blocked' || focusStage.status === 'failed') && !taskTerminal ? (
+                <>
+                  <span className="px-2 text-13 text-errstrong dark:text-err">{DEV_TASK_STAGE_LABELS[focusStage.stageKey]} · 受阻</span>
+                  <button type="button" onClick={() => selectStage(focusStage.id)} className="panel-control min-h-10 rounded-sm px-3 text-13 text-t2">查看受阻阶段</button>
+                </>
+              ) : taskTerminal ? (
+                <span className="flex min-h-10 items-center px-2 text-13 font-medium text-t2">{detail.status === 'completed' ? '任务已完成' : '任务已取消'}</span>
+              ) : (
+                <span className="flex min-h-10 items-center px-2 text-13 text-t3">当前没有可执行阶段</span>
+              )}
               {taskTerminal && (
                 <button type="button"
                         onClick={() => run('归档', async () => {
@@ -179,8 +229,8 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
             </section>
 
             {/* 审批 / 授权：最需要关注的内容 */}
-            <ApprovalCard onActed={() => void refreshDetail()} />
-            <PendingInteractionCard />
+            <ApprovalCard sectionRef={approvalSectionRef} waiting={hasPendingApproval} onActed={() => void refreshDetail()} />
+            <PendingInteractionCard sectionRef={interactionSectionRef} />
 
             {actionError && (
               <p className="rounded-md bg-errsoft px-3 py-2 text-13 text-errstrong dark:text-err">{actionError}</p>
@@ -208,7 +258,7 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
               <StageWorkspace
                 key={selectedStage.id}
                 stage={selectedStage}
-                busy={busy || !!runningStage || taskTerminal}
+                busy={busy || !!runningStage || hasPendingApproval || taskTerminal}
                 focusArtifactId={artifactFocus?.stageId === selectedStage.id ? artifactFocus.artifactId : null}
                 focusNonce={artifactFocus?.stageId === selectedStage.id ? artifactFocus.nonce : 0}
                 onSkip={stageId => {
@@ -443,9 +493,9 @@ function ArtifactGroup({ type, artifacts, focusArtifactId, focusNonce }: {
               <span className="shrink-0 text-xs text-t3">{new Date(artifact.createdAt).toLocaleString()}</span>
             </button>
             {expandedIds.has(artifact.id) && artifact.content && (
-              <pre className="overflow-x-auto px-3 pb-3 text-xs leading-relaxed text-t2">
+              <div className="min-w-0 overflow-hidden px-3 pb-3 text-xs leading-relaxed text-t2">
                 <ArtifactContent value={artifact.content} type={artifact.contentType} />
-              </pre>
+              </div>
             )}
           </li>
         ))}
@@ -498,7 +548,7 @@ function AssociateWorkspaceCard({ disabled, onDone }: { disabled: boolean; onDon
   );
 }
 
-function ApprovalCard({ onActed }: { onActed: () => void }) {
+function ApprovalCard({ sectionRef, waiting, onActed }: { sectionRef: RefObject<HTMLElement>; waiting: boolean; onActed: () => void }) {
   const approvals = useDevTaskStore(s => s.approvals);
   const pending = approvals.filter(a => a.status === 'pending');
   const detail = useDevTaskStore(s => s.detail);
@@ -518,12 +568,18 @@ function ApprovalCard({ onActed }: { onActed: () => void }) {
     }
   };
 
-  if (pending.length === 0) return null;
+  if (pending.length === 0 && !waiting) return null;
   return (
-    <section className="rounded-md border border-warn/50 bg-surface2 p-4">
+    <section ref={sectionRef} id="devtask-approvals" className="scroll-mt-6 rounded-md border border-warn/50 bg-surface2 p-4">
       <h3 className="flex items-center gap-1.5 text-13 font-semibold text-warnstrong dark:text-warn">
         <ShieldQuestion size={15} aria-hidden />待审批（{pending.length}）
       </h3>
+      {pending.length === 0 && (
+        <div className="mt-2 flex items-center gap-3 text-13 text-t2">
+          <span>审批信息同步中</span>
+          <button type="button" onClick={onActed} className="panel-control min-h-9 rounded-sm px-3 text-accent2">刷新审批</button>
+        </div>
+      )}
       <ul className="mt-2 flex flex-col gap-3">
         {pending.map(approval => (
           <li key={approval.id} className="rounded-sm border border-[var(--v2-border-hairline)] bg-sunken2 p-3">
@@ -570,7 +626,7 @@ function ApprovalCard({ onActed }: { onActed: () => void }) {
   );
 }
 
-function PendingInteractionCard() {
+function PendingInteractionCard({ sectionRef }: { sectionRef: RefObject<HTMLElement> }) {
   const pending = useDevTaskStore(s => s.pendingInteractions);
   const detail = useDevTaskStore(s => s.detail);
   const removeInteraction = useDevTaskStore(s => s.removeInteraction);
@@ -612,7 +668,7 @@ function PendingInteractionCard() {
   };
 
   return (
-    <section className="rounded-md border border-err/50 bg-surface2 p-4">
+    <section ref={sectionRef} className="rounded-md border border-err/50 bg-surface2 p-4">
       <h3 className="flex items-center gap-1.5 text-13 font-semibold text-errstrong dark:text-err">
         <ShieldQuestion size={15} aria-hidden />等待授权（{pending.length}）
       </h3>
@@ -715,9 +771,9 @@ function SecondaryTabs({ activeTab, onTabChange }: {
                   <ChevronRight size={13} className={`shrink-0 text-t3 transition-transform ${openArtifact === artifact.id ? 'rotate-90' : ''}`} aria-hidden />
                 </button>
                 {openArtifact === artifact.id && artifact.content && (
-                  <pre className="overflow-x-auto px-3 pb-3 text-xs leading-relaxed text-t2">
+                  <div className="min-w-0 overflow-hidden px-3 pb-3 text-xs leading-relaxed text-t2">
                     <ArtifactContent value={artifact.content} type={artifact.contentType} />
-                  </pre>
+                  </div>
                 )}
               </li>
             ))}
@@ -729,10 +785,19 @@ function SecondaryTabs({ activeTab, onTabChange }: {
 }
 
 function ArtifactContent({ value, type }: { value: string; type: string }) {
-  if (type === 'json') {
-    try { return JSON.stringify(JSON.parse(value), null, 2); } catch { /* 展示原文 */ }
+  if (type === 'markdown' || type === 'text/markdown') {
+    return (
+      <article className="prose prose-sm dark:prose-invert min-w-0 max-w-none [overflow-wrap:anywhere] [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_img]:max-w-full">
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+          a: props => <a {...props} target="_blank" rel="noopener noreferrer" />,
+        }}>{value}</ReactMarkdown>
+      </article>
+    );
   }
-  return value;
+  if (type === 'json' || type === 'application/json') {
+    try { value = JSON.stringify(JSON.parse(value), null, 2); } catch { /* 展示原文 */ }
+  }
+  return <pre className="max-w-full whitespace-pre-wrap break-words">{value}</pre>;
 }
 
 function TimelineRow({ event }: { event: DevTaskEventView }) {
@@ -814,8 +879,8 @@ function MessageComposer({ disabled }: { disabled: boolean }) {
           rows={1}
           disabled={disabled}
           placeholder={disabled
-            ? '阶段执行期间不支持插话；结束后可补充输入'
-            : '补充需求 / 修正方向（进入时间线，作为后续阶段输入）'}
+            ? '执行中，结束后可补充'
+            : '补充需求或调整方向…'}
           className="min-h-11 w-full flex-1 resize-none overflow-hidden rounded-sm border border-[var(--v2-border-outline)] bg-sunken2 px-3 py-2.5 text-15 text-t1 outline-none focus:border-accent2 disabled:opacity-50"
         />
         <button
