@@ -20,6 +20,7 @@ import {
   type DevTaskStageView,
 } from '../../types/devtask';
 import { pickFocusStage } from './stageSelection';
+import { resolveGate } from './workflowModel';
 import { artifactTypeLabel } from './artifactMeta';
 import { DevTaskWorkspaceLayout } from './DevTaskWorkspaceLayout';
 import { DevTaskOverviewPanel } from './DevTaskOverviewPanel';
@@ -101,10 +102,12 @@ export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, o
         /* ── 右栏 ── */
         workflow={(
           <DevTaskWorkflowMap stages={stages} selectedStageId={selectedStage?.id ?? null}
+                              currentStageKey={detail.currentStageKey}
                               onSelect={onSelectStage} orientation="vertical" />
         )}
         workflowBar={(
           <DevTaskWorkflowMap stages={stages} selectedStageId={selectedStage?.id ?? null}
+                              currentStageKey={detail.currentStageKey}
                               onSelect={onSelectStage} orientation="horizontal" />
         )}
         /* ── 中央 ── */
@@ -148,6 +151,11 @@ export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, o
               <p className="rounded-md bg-errsoft px-3 py-2 text-13 text-errstrong dark:text-err">{actionError}</p>
             )}
 
+            {/* 判断详情：选中可跳过阶段（技术方案/测试方案）时展示其判断状态 */}
+            {selectedStage && (selectedStage.stageKey === 'design' || selectedStage.stageKey === 'test_plan') && (
+              <GateNotice stage={selectedStage} currentStageKey={detail.currentStageKey} />
+            )}
+
             {/* 选中阶段工作区（含产物卡与焦点定位） */}
             {selectedStage && (
               <StageWorkspace
@@ -181,6 +189,28 @@ export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, o
       {/* ── 底部固定发言区 ── */}
       <MessageComposer disabled={!!runningStage || taskTerminal} />
     </div>
+  );
+}
+
+/** 判断详情条：菱形判断的问题、分支状态与理由（只读投影，操作在阶段工作区）。 */
+function GateNotice({ stage, currentStageKey }: {
+  stage: DevTaskStageView;
+  currentStageKey: string | null;
+}) {
+  const gate = resolveGate(stage, currentStageKey);
+  const stateText = gate.state === 'unreached' ? '未到达（前置阶段完成后再判断）'
+    : gate.state === 'pending-judgment' ? '待判断：可在下方阶段操作中选择开始（=是）或跳过并填写理由（=否）'
+    : gate.state === 'yes' ? '已选择「是」：进入该阶段'
+    : `已选择「否」：本任务跳过该阶段${gate.noReason ? `（理由：${gate.noReason}）` : '（未记录理由）'}`;
+  return (
+    <section className="flex items-start gap-2 rounded-md border border-[var(--v2-border-hairline)] bg-sunken2 px-3 py-2 text-xs">
+      <span aria-hidden className="mt-px shrink-0 text-t3">◇</span>
+      <p className="min-w-0 flex-1 text-t2">
+        <span className="font-medium text-t1">{gate.info.question}</span>
+        <span className="mx-1.5 text-t3">·</span>
+        {stateText}
+      </p>
+    </section>
   );
 }
 

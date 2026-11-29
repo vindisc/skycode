@@ -30,9 +30,9 @@ const STAGES: DevTaskStageView[] = [
 
 describe('DevTaskWorkflowMap', () => {
   it('六阶段与状态标签按服务端 stages 呈现（不只靠颜色）', () => {
-    render(<DevTaskWorkflowMap stages={STAGES} selectedStageId="s2" onSelect={vi.fn()} orientation="vertical" />);
+    render(<DevTaskWorkflowMap stages={STAGES} selectedStageId="s2" currentStageKey="design" onSelect={vi.fn()} orientation="vertical" />);
     for (const name of ['需求分析', '技术方案', '编码实现', '测试方案', '测试执行', '人工验收']) {
-      expect(screen.getByRole('button', { name: new RegExp(name) })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: new RegExp('^' + name) })).toBeInTheDocument();
     }
     expect(screen.getByText(/已通过/)).toBeInTheDocument();
     expect(screen.getByText(/待审批/)).toBeInTheDocument();
@@ -40,26 +40,24 @@ describe('DevTaskWorkflowMap', () => {
     expect(screen.getByText(/未通过/)).toBeInTheDocument();
     expect(screen.getByText(/受阻/)).toBeInTheDocument();
     // 选中态与提示语
-    expect(screen.getByRole('button', { name: /技术方案/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /^技术方案/ })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText(/操作在中央工作区执行/)).toBeInTheDocument();
   });
 
   it('点击节点只切换查看（回调选中，不触发业务）', () => {
     const onSelect = vi.fn();
-    render(<DevTaskWorkflowMap stages={STAGES} selectedStageId={null} onSelect={onSelect} orientation="horizontal" />);
-    fireEvent.click(screen.getByLabelText('流程步骤').querySelector('button[data-testid], button') as HTMLElement
-      ? screen.getAllByRole('button', { name: /需求分析/ })[0]
-      : screen.getAllByRole('button', { name: /需求分析/ })[0]);
+    render(<DevTaskWorkflowMap stages={STAGES} selectedStageId={null} currentStageKey="design" onSelect={onSelect} orientation="horizontal" />);
+    fireEvent.click(screen.getAllByRole('button', { name: /^需求分析/ })[0]);
     expect(onSelect).toHaveBeenCalledWith('s1');
   });
 
   it('running 节点带 motion-safe 动画类；非 running 无', () => {
     const withRunning = [stage('r1', 'requirement', 'running'), ...STAGES.slice(1)];
     const { container, rerender } = render(
-      <DevTaskWorkflowMap stages={withRunning} selectedStageId={null} onSelect={vi.fn()} orientation="vertical" />);
+      <DevTaskWorkflowMap stages={withRunning} selectedStageId={null} currentStageKey="requirement" onSelect={vi.fn()} orientation="vertical" />);
     const runningBtn = container.querySelectorAll('button')[0];
     expect(runningBtn.className).toContain('motion-safe:animate-pulse');
-    rerender(<DevTaskWorkflowMap stages={STAGES} selectedStageId={null} onSelect={vi.fn()} orientation="vertical" />);
+    rerender(<DevTaskWorkflowMap stages={STAGES} selectedStageId={null} currentStageKey="design" onSelect={vi.fn()} orientation="vertical" />);
     expect(container.querySelectorAll('button')[0].className).not.toContain('animate-pulse');
   });
 });
