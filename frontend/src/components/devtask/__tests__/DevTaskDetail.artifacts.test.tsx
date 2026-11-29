@@ -3,9 +3,23 @@
  * 焦点阶段选择、产物卡分组/版本展开、空产物诊断态、刷新失败保留提示。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { fireEvent } from '@testing-library/react';
+import { useState } from 'react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { DevTaskDetail, pickFocusStage } from '../DevTaskDetail';
+
+/** 受控包装：模拟 Workbench 对 selectedStageId 的提升持有。 */
+function Harness() {
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  return (
+    <DevTaskDetail
+      selectedStageId={selectedStageId}
+      onSelectStage={setSelectedStageId}
+      artifactFocus={null}
+      onFocusArtifact={vi.fn()}
+    />
+  );
+}
+
 import { useDevTaskStore } from '../../../store/devTaskStore';
 import type { DevTaskDetail as DevTaskDetailType, DevTaskStageView } from '../../../types/devtask';
 
@@ -85,9 +99,9 @@ describe('DevTaskDetail 产物区', () => {
       ] as never,
     });
 
-    render(<DevTaskDetail />);
+    render(<Harness />);
     // 焦点在 waiting_approval 的 design；点击 requirement 阶段 chip 切换
-    fireEvent.click(screen.getByRole('button', { name: /需求分析/ }));
+    fireEvent.click(within(screen.getByLabelText('流程步骤')).getByRole('button', { name: /需求分析/ }));
     expect(screen.getByText('第二版正文')).toBeInTheDocument();   // 最新版本默认展开
     expect(screen.queryByText('第一版正文')).not.toBeInTheDocument(); // 旧版本默认折叠
     expect(screen.getAllByText('最新')).toHaveLength(2); // 两个类型组各有最新版本
@@ -97,8 +111,8 @@ describe('DevTaskDetail 产物区', () => {
 
   it('阶段已通过但无产物显示诊断空态（不是静默 0 条）', async () => {
     useDevTaskStore.setState({ artifacts: [] });
-    render(<DevTaskDetail />);
-    fireEvent.click(screen.getByRole('button', { name: /需求分析/ }));
+    render(<Harness />);
+    fireEvent.click(within(screen.getByLabelText('流程步骤')).getByRole('button', { name: /需求分析/ }));
     expect(screen.getByText('阶段已通过，但没有可读产物。')).toBeInTheDocument();
   });
 
@@ -109,8 +123,8 @@ describe('DevTaskDetail 产物区', () => {
         createdAt: '2026-11-29T00:00:00Z' }] as never,
       artifactsError: '网络错误',
     });
-    render(<DevTaskDetail />);
-    fireEvent.click(screen.getByRole('button', { name: /需求分析/ }));
+    render(<Harness />);
+    fireEvent.click(within(screen.getByLabelText('流程步骤')).getByRole('button', { name: /需求分析/ }));
     expect(screen.getByText(/产物刷新失败：网络错误/)).toBeInTheDocument();
     expect(screen.getByText('旧内容')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /重试/ })).toBeInTheDocument();

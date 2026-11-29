@@ -1,0 +1,125 @@
+/**
+ * 空间型工作台组件测试：工作流图状态映射与选中联动、产物导航定位、
+ * 紧凑工具菜单（复用 dialogStore）、布局单 DOM。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { DevTaskWorkflowMap } from '../DevTaskWorkflowMap';
+import { DevTaskArtifactNavigator } from '../DevTaskArtifactNavigator';
+import { DevTaskToolbarMenu } from '../DevTaskToolbarMenu';
+import { DevTaskWorkspaceLayout } from '../DevTaskWorkspaceLayout';
+import { useDevTaskStore } from '../../../store/devTaskStore';
+import { useDialogStore } from '../../../store/dialogStore';
+import type { DevTaskStageView } from '../../../types/devtask';
+
+const stage = (id: string, key: DevTaskStageView['stageKey'], status: DevTaskStageView['status'],
+               extra?: Partial<DevTaskStageView>): DevTaskStageView => ({
+  id, stageKey: key, status, required: true, approvalPolicy: 'manual',
+  attemptCount: 0, maxAttempts: 1, repairRound: 0, skipReason: null, resultSummary: null,
+  ...extra,
+});
+
+const STAGES: DevTaskStageView[] = [
+  stage('s1', 'requirement', 'passed', { attemptCount: 1 }),
+  stage('s2', 'design', 'waiting_approval', { attemptCount: 1 }),
+  stage('s3', 'implementation', 'pending'),
+  stage('s4', 'test_plan', 'skipped'),
+  stage('s5', 'test_execution', 'failed', { attemptCount: 2, repairRound: 2, maxAttempts: 3 }),
+  stage('s6', 'acceptance', 'blocked', { attemptCount: 1 }),
+];
+
+describe('DevTaskWorkflowMap', () => {
+  it('六阶段与状态标签按服务端 stages 呈现（不只靠颜色）', () => {
+    render(<DevTaskWorkflowMap stages={STAGES} selectedStageId="s2" onSelect={vi.fn()} orientation="vertical" />);
+    for (const name of ['需求分析', '技术方案', '编码实现', '测试方案', '测试执行', '人工验收']) {
+      expect(screen.getByRole('button', { name: new RegExp(name) })).toBeInTheDocument();
+    }
+    expect(screen.getByText(/已通过/)).toBeInTheDocument();
+    expect(screen.getByText(/待审批/)).toBeInTheDocument();
+    expect(screen.getByText(/已跳过/)).toBeInTheDocument();
+    expect(screen.getByText(/未通过/)).toBeInTheDocument();
+    expect(screen.getByText(/受阻/)).toBeInTheDocument();
+    // 选中态与提示语
+    expect(screen.getByRole('button', { name: /技术方案/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/操作在中央工作区执行/)).toBeInTheDocument();
+  });
+
+  it('点击节点只切换查看（回调选中，不触发业务）', () => {
+    const onSelect = vi.fn();
+    render(<DevTaskWorkflowMap stages={STAGES} selectedStageId={null} onSelect={onSelect} orientation="horizontal" />);
+    fireEvent.click(screen.getByLabelText('流程步骤').querySelector('button[data-testid], button') as HTMLElement
+      ? screen.getAllByRole('button', { name: /需求分析/ })[0]
+      : screen.getAllByRole('button', { name: /需求分析/ })[0]);
+    expect(onSelect).toHaveBeenCalledWith('s1');
+  });
+
+  it('running 节点带 motion-safe 动画类；非 running 无', () => {
+    const withRunning = [stage('r1', 'requirement', 'running'), ...STAGES.slice(1)];
+    const { container, rerender } = render(
+      <DevTaskWorkflowMap stages={withRunning} selectedStageId={null} onSelect={vi.fn()} orientation="vertical" />);
+    const runningBtn = container.querySelectorAll('button')[0];
+    expect(runningBtn.className).toContain('motion-safe:animate-pulse');
+    rerender(<DevTaskWorkflowMap stages={STAGES} selectedStageId={null} onSelect={vi.fn()} orientation="vertical" />);
+    expect(container.querySelectorAll('button')[0].className).not.toContain('animate-pulse');
+  });
+});
+
+describe('DevTaskArtifactNavigator', () => {
+  beforeEach(() => {
+    useDevTaskStore.setState({
+      artifacts: [
+        { id: 'a1', stageId: 's1', artifactType: 'requirement_summary', title: '需求摘要',
+          content: 'x', contentType: 'markdown', version: 1, createdAt: '2026-11-29T00:00:00Z' },
+        { id: 'a2', stageId: 's1', artifactType: 'workspace_map', title: '地图',
+          content: '{}', contentType: 'json', version: 1, createdAt: '2026-11-29T00:00:00Z' },
+      ] as never,
+      artifactsRefreshing: false, artifactsError: null, currentTaskId: 't1',
+    });
+  });
+
+  it('按阶段分组并显示类型/版本；点击定位回调', () => {
+    const onFocus = vi.fn();
+    render(<DevTaskArtifactNavigator stages={STAGES} onFocusArtifact={onFocus} />);
+    expect(screen.getByText('需求分析')).toBeInTheDocument(); // 分组头
+    const item = screen.getByText(/需求 v1/);
+    fireEvent.click(item.closest('button')!);
+    expect(onFocus).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1', stageId: 's1' }));
+  });
+
+  it('刷新失败保留数据并显示提示', () => {
+    useDevTaskStore.setState({ artifactsError: '网络错误' });
+    render(<DevTaskArtifactNavigator stages={STAGES} onFocusArtifact={vi.fn()} />);
+    expect(screen.getByText(/刷新失败：网络错误/)).toBeInTheDocument();
+    expect(screen.getByText(/需求 v1/)).toBeInTheDocument();
+  });
+});
+
+describe('DevTaskToolbarMenu', () => {
+  it('紧凑菜单四项复用全局 dialogStore', () => {
+    render(<DevTaskToolbarMenu />);
+    fireEvent.click(screen.getByRole('button', { name: '更多工具' }));
+    for (const item of ['MCP 管理', '记忆', 'Skill 管理', '设置']) {
+      expect(screen.getByRole('menuitem', { name: item })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole('menuitem', { name: '设置' }));
+    expect(useDialogStore.getState().activeDialog).toBe('settings');
+  });
+});
+
+describe('DevTaskWorkspaceLayout', () => {
+  it('单 DOM：横向步骤与纵向图各一份，中央只渲染一次', () => {
+    let centerRenders = 0;
+    const Center = () => { centerRenders += 1; return <div data-testid="center-once" />; };
+    render(
+      <DevTaskWorkspaceLayout
+        overview={<div data-testid="ov" />}
+        navigator={<div data-testid="nav" />}
+        workflow={<div data-testid="wf-vertical" />}
+        workflowBar={<div data-testid="wf-bar" />}
+        center={<Center />} />,
+    );
+    expect(screen.getAllByTestId('center-once')).toHaveLength(1);
+    expect(screen.getByTestId('wf-vertical')).toBeInTheDocument();
+    expect(screen.getByTestId('wf-bar')).toBeInTheDocument();
+  });
+});

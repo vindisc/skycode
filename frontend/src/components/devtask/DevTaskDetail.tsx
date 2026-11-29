@@ -1,14 +1,12 @@
 /**
- * 任务详情（单列纵向信息架构）：
- * 任务摘要 → 阶段进度 → 审批/授权 → 阶段工作区（状态/操作/产物卡）→ 次级时间线/资料，
- * 整页只有一个主纵向滚动容器；发言框固定底部、自动增高。
- * <p>
- * 产物可见性：阶段产物按选中阶段过滤并按类型/版本分组，最新版本默认展开；
- * 阶段已通过但无产物给明确空态与诊断提示；刷新失败保留旧数据并给重试入口。
+ * 任务详情（空间型工作台）：
+ * 左栏（任务概览 + 产物导航）｜中央（阶段工作区/审批/授权/时间线）｜右栏（完整工作流图），
+ * 由 DevTaskWorkspaceLayout 按 ≥1440 三栏 / 中小屏单列流承载；整页唯一主纵向滚动容器；
+ * 发言框固定底部、自动增高。查看选择（阶段/产物焦点）由 DevTaskWorkbench 提升持有。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ChevronDown, ChevronRight, FileText, Loader2, Play,
+  ChevronDown, ChevronRight, FileText, Loader2, Play,
   RefreshCw, RotateCcw, Send, ShieldQuestion, SkipForward,
 } from 'lucide-react';
 import { devTaskApi } from '../../api/devTaskApi';
@@ -17,11 +15,19 @@ import { useDevTaskStore } from '../../store/devTaskStore';
 import {
   DEV_TASK_STAGE_LABELS,
   DEV_TASK_STAGE_STATUS_LABELS,
-  DEV_TASK_STATUS_LABELS,
   type DevTaskArtifactView,
   type DevTaskEventView,
   type DevTaskStageView,
 } from '../../types/devtask';
+import { pickFocusStage } from './stageSelection';
+import { artifactTypeLabel } from './artifactMeta';
+import { DevTaskWorkspaceLayout } from './DevTaskWorkspaceLayout';
+import { DevTaskOverviewPanel } from './DevTaskOverviewPanel';
+import { DevTaskArtifactNavigator } from './DevTaskArtifactNavigator';
+import { DevTaskWorkflowMap } from './DevTaskWorkflowMap';
+import type { ArtifactFocus } from './DevTaskWorkbench';
+
+export { pickFocusStage } from './stageSelection';
 
 const STAGE_STATUS_BADGE: Record<string, string> = {
   pending: 'bg-sunken2 text-t3',
@@ -33,46 +39,12 @@ const STAGE_STATUS_BADGE: Record<string, string> = {
   skipped: 'bg-sunken2 text-t3',
 };
 
-const ARTIFACT_TYPE_LABELS: Record<string, string> = {
-  workspace_map: '工作区地图',
-  requirement_summary: '需求摘要',
-  design: '技术方案',
-  change_summary: '变更摘要',
-  test_plan: '测试方案',
-  test_evidence: '测试证据',
-  acceptance_summary: '验收汇总',
-  progress_summary: '进度摘要',
-};
-
-function artifactTypeLabel(type: string): string {
-  if (ARTIFACT_TYPE_LABELS[type]) return ARTIFACT_TYPE_LABELS[type];
-  const base = type.replace(/_structured$/, '');
-  const baseLabel = ARTIFACT_TYPE_LABELS[base];
-  return baseLabel ? `${baseLabel}·结构化` : type;
-}
-
-/** 方案 §4.2.3：默认关注阶段优先级 running → waiting_approval → blocked/failed → 最近完成 → 下一个待执行。 */
-export function pickFocusStage(stages: DevTaskStageView[]): DevTaskStageView | null {
-  if (stages.length === 0) return null;
-  const byPriority: Array<(s: DevTaskStageView) => boolean> = [
-    s => s.status === 'running',
-    s => s.status === 'waiting_approval',
-    s => s.status === 'blocked' || s.status === 'failed',
-  ];
-  for (const match of byPriority) {
-    const hit = stages.find(match);
-    if (hit) return hit;
-  }
-  let lastPassed: DevTaskStageView | null = null;
-  let nextPending: DevTaskStageView | null = null;
-  for (const stage of stages) {
-    if (stage.status === 'passed') lastPassed = stage;
-    if (stage.status === 'pending' && !nextPending) nextPending = stage;
-  }
-  return lastPassed ?? nextPending ?? stages[stages.length - 1];
-}
-
-export function DevTaskDetail() {
+export function DevTaskDetail({ selectedStageId, onSelectStage, artifactFocus, onFocusArtifact }: {
+  selectedStageId: string | null;
+  onSelectStage: (stageId: string) => void;
+  artifactFocus: ArtifactFocus | null;
+  onFocusArtifact: (artifact: DevTaskArtifactView) => void;
+}) {
   const detail = useDevTaskStore(s => s.detail);
   const loading = useDevTaskStore(s => s.detailLoading);
   const closeTask = useDevTaskStore(s => s.closeTask);
@@ -80,8 +52,6 @@ export function DevTaskDetail() {
   const actionError = useDevTaskStore(s => s.actionError);
   const setActionError = useDevTaskStore(s => s.setActionError);
   const [busy, setBusy] = useState(false);
-  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
-  const [requirementExpanded, setRequirementExpanded] = useState(false);
 
   const stages = detail?.stages ?? [];
   const focusStage = useMemo(() => pickFocusStage(stages), [stages]);
@@ -89,11 +59,6 @@ export function DevTaskDetail() {
     () => stages.find(s => s.id === selectedStageId) ?? focusStage ?? null,
     [stages, selectedStageId, focusStage],
   );
-
-  // 详情变化时校正手动选择（选中阶段消失则回落自动焦点）
-  useEffect(() => {
-    if (selectedStageId && !stages.some(s => s.id === selectedStageId)) setSelectedStageId(null);
-  }, [stages, selectedStageId]);
 
   const run = async (label: string, op: () => Promise<unknown>) => {
     setBusy(true);
@@ -129,86 +94,28 @@ export function DevTaskDetail() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* ── 唯一主纵向滚动容器 ── */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4 md:p-6">
-          <button
-            type="button"
-            onClick={closeTask}
-            className="panel-control flex min-h-9 w-fit items-center gap-1.5 rounded-sm px-2 text-13 text-t2"
-          >
-            <ArrowLeft size={14} aria-hidden />任务中心
-          </button>
-
-          {/* 1. 任务摘要 */}
-          <section className="rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-15 font-semibold text-t1">{detail.title}</h2>
-              <span className={`rounded-full px-2 py-0.5 text-xs ${STAGE_STATUS_BADGE[detail.status] ?? 'bg-sunken2 text-t3'}`}>
-                {DEV_TASK_STATUS_LABELS[detail.status]}
-              </span>
-              <span className="rounded-full bg-sunken2 px-2 py-0.5 text-xs text-t3">
-                {detail.kind === 'defect' ? '缺陷' : '需求'}
-              </span>
-              <span className="rounded-full bg-sunken2 px-2 py-0.5 text-xs text-t3">{detail.permissionMode}</span>
-            </div>
-            {detail.requirement && (
-              <div className="mt-2">
-                <p className={`whitespace-pre-wrap text-13 text-t3 ${requirementExpanded ? '' : 'line-clamp-3'}`}>
-                  {detail.requirement}
-                </p>
-                {detail.requirement.length > 120 && (
-                  <button type="button" onClick={() => setRequirementExpanded(v => !v)}
-                          className="mt-1 text-xs text-accent2 hover:underline">
-                    {requirementExpanded ? '收起' : '展开全文'}
-                  </button>
-                )}
-              </div>
+      <DevTaskWorkspaceLayout
+        /* ── 左栏 ── */
+        overview={<DevTaskOverviewPanel />}
+        navigator={<DevTaskArtifactNavigator stages={stages} onFocusArtifact={onFocusArtifact} />}
+        /* ── 右栏 ── */
+        workflow={(
+          <DevTaskWorkflowMap stages={stages} selectedStageId={selectedStage?.id ?? null}
+                              onSelect={onSelectStage} orientation="vertical" />
+        )}
+        workflowBar={(
+          <DevTaskWorkflowMap stages={stages} selectedStageId={selectedStage?.id ?? null}
+                              onSelect={onSelectStage} orientation="horizontal" />
+        )}
+        /* ── 中央 ── */
+        center={(
+          <>
+            {!detail.workspaceRoot && !taskTerminal && (
+              <AssociateWorkspaceCard disabled={busy} onDone={() => void refreshDetail()} />
             )}
-            <dl className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-t3">
-              <div className="flex min-w-0 gap-1">
-                <dt className="shrink-0">工作区：</dt>
-                <dd className="truncate font-mono" title={detail.workspaceRoot ?? ''}>
-                  {detail.workspaceRoot ?? '未关联'}
-                </dd>
-              </div>
-              {detail.workspaceRoot && (
-                <div>{detail.projectRegistered ? '项目已登记（写入自动放行）' : '未登记项目（写入逐次授权）'}</div>
-              )}
-              <div>测试修复上限 {detail.maxRepairRounds} 轮</div>
-            </dl>
-          </section>
 
-          {/* 未关联工作区：开始前必须关联 */}
-          {!detail.workspaceRoot && !taskTerminal && (
-            <AssociateWorkspaceCard disabled={busy} onDone={() => void refreshDetail()} />
-          )}
-
-          {/* 2. 阶段进度（chip 流，窄屏自然换行） */}
-          <section className="rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-4">
-            <h3 className="text-13 font-semibold text-t2">阶段进度</h3>
-            <ol className="mt-2 flex flex-wrap gap-1.5">
-              {stages.map((stage, index) => (
-                <li key={stage.id}>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedStageId(stage.id)}
-                    aria-pressed={selectedStage?.id === stage.id}
-                    className={`flex min-h-9 items-center gap-1.5 rounded-sm border px-2.5 text-13 transition-interactive
-                      ${selectedStage?.id === stage.id
-                        ? 'border-accent2 bg-accent2soft font-medium text-accent2strong dark:text-accent2'
-                        : 'border-[var(--v2-border-hairline)] text-t2 hover:bg-hover2'}`}
-                  >
-                    <span className="text-xs text-t3">{index + 1}</span>
-                    {DEV_TASK_STAGE_LABELS[stage.stageKey]}
-                    <span className={`rounded-full px-1.5 py-0.5 text-[11px] ${STAGE_STATUS_BADGE[stage.status]}`}>
-                      {DEV_TASK_STAGE_STATUS_LABELS[stage.status]}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            {/* 开始当前阶段：绑定焦点阶段（后端 startStage 启动第一个未完结阶段），常驻中央顶部 */}
+            <section className="flex flex-wrap items-center gap-2 rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-3">
               <button
                 type="button"
                 disabled={!canStart}
@@ -216,58 +123,60 @@ export function DevTaskDetail() {
                 className="panel-control flex min-h-10 items-center gap-1.5 rounded-sm bg-accent2 px-4 text-13 font-medium text-white disabled:opacity-40"
               >
                 <Play size={14} aria-hidden />
-                {runningStage ? '阶段执行中…'
+                {runningStage ? `执行中：${DEV_TASK_STAGE_LABELS[runningStage.stageKey]}`
                   : canStart && focusStage ? `开始：${DEV_TASK_STAGE_LABELS[focusStage.stageKey]}`
                   : '没有可开始的阶段'}
               </button>
+              <p className="min-w-0 flex-1 text-xs text-t3">
+                {runningStage ? '阶段执行中，等待完成或授权。'
+                  : detail.status === 'waiting_approval' ? '有待审批事项，处理见下方审批卡。'
+                  : '按流程顺序推进；查看其他阶段请在右侧流程图选择。'}
+              </p>
               {taskTerminal && (
-                <button
-                  type="button"
-                  onClick={() => run('归档', () => devTaskApi.archive(detail.id))}
-                  className="panel-control min-h-10 rounded-sm px-3 text-13 text-t3"
-                >
+                <button type="button" onClick={() => run('归档', () => devTaskApi.archive(detail.id))}
+                        className="panel-control min-h-9 rounded-sm px-3 text-13 text-t3">
                   归档任务
                 </button>
               )}
-            </div>
-          </section>
+            </section>
 
-          {/* 3. 审批 / 授权：最需要关注的内容紧随阶段进度 */}
-          <ApprovalCard onActed={() => void refreshDetail()} />
-          <PendingInteractionCard />
+            {/* 审批 / 授权：最需要关注的内容 */}
+            <ApprovalCard onActed={() => void refreshDetail()} />
+            <PendingInteractionCard />
 
-          {actionError && (
-            <p className="rounded-md bg-errsoft px-3 py-2 text-13 text-errstrong dark:text-err">{actionError}</p>
-          )}
+            {actionError && (
+              <p className="rounded-md bg-errsoft px-3 py-2 text-13 text-errstrong dark:text-err">{actionError}</p>
+            )}
 
-          {/* 4. 阶段工作区：选中阶段的状态、操作与产物 */}
-          {selectedStage && (
-            <StageWorkspace
-              key={selectedStage.id}
-              stage={selectedStage}
-              busy={busy || !!runningStage || taskTerminal}
-              onSkip={stageId => run('跳过阶段', async () => {
-                const reason = window.prompt('跳过理由（必填，用于审计）');
-                if (!reason || !reason.trim()) throw new Error('必须填写跳过理由');
-                await devTaskApi.skipStage(detail.id, stageId, reason.trim());
-              })}
-              onRetry={stageId => run('重试阶段', async () => {
-                await devTaskApi.retryStage(detail.id, stageId);
-                useDevTaskStore.getState().scheduleArtifactsRefresh(detail.id);
-              })}
-            />
-          )}
+            {/* 选中阶段工作区（含产物卡与焦点定位） */}
+            {selectedStage && (
+              <StageWorkspace
+                key={selectedStage.id}
+                stage={selectedStage}
+                busy={busy || !!runningStage || taskTerminal}
+                focusArtifactId={artifactFocus?.stageId === selectedStage.id ? artifactFocus.artifactId : null}
+                onSkip={stageId => run('跳过阶段', async () => {
+                  const reason = window.prompt('跳过理由（必填，用于审计）');
+                  if (!reason || !reason.trim()) throw new Error('必须填写跳过理由');
+                  await devTaskApi.skipStage(detail.id, stageId, reason.trim());
+                })}
+                onRetry={stageId => run('重试阶段', async () => {
+                  await devTaskApi.retryStage(detail.id, stageId);
+                  useDevTaskStore.getState().scheduleArtifactsRefresh(detail.id);
+                })}
+              />
+            )}
 
-          {/* 5. 次级区：时间线 / 全部资料历史 */}
-          <SecondaryTabs />
+            <SecondaryTabs />
 
-          {detail.status === 'blocked' && (
-            <p className="rounded-md bg-warnsoft px-4 py-3 text-13 text-warnstrong dark:text-warn">
-              任务受阻：查看上方受阻阶段的原因与进度摘要，处理后可重新执行该阶段。
-            </p>
-          )}
-        </div>
-      </div>
+            {detail.status === 'blocked' && (
+              <p className="rounded-md bg-warnsoft px-4 py-3 text-13 text-warnstrong dark:text-warn">
+                任务受阻：查看受阻阶段的原因与进度摘要，处理后可重新执行该阶段。
+              </p>
+            )}
+          </>
+        )}
+      />
 
       {/* ── 底部固定发言区 ── */}
       <MessageComposer disabled={!!runningStage || taskTerminal} />
@@ -275,10 +184,11 @@ export function DevTaskDetail() {
   );
 }
 
-/** 阶段工作区：状态行 + 操作 + 产物卡（按类型分组、版本区分、最新默认展开）。 */
-function StageWorkspace({ stage, busy, onSkip, onRetry }: {
+/** 阶段工作区：状态行 + 操作 + 产物卡（类型分组、版本区分、支持外部焦点定位展开）。 */
+function StageWorkspace({ stage, busy, focusArtifactId, onSkip, onRetry }: {
   stage: DevTaskStageView;
   busy: boolean;
+  focusArtifactId: string | null;
   onSkip: (stageId: string) => void;
   onRetry: (stageId: string) => void;
 }) {
@@ -360,7 +270,7 @@ function StageWorkspace({ stage, busy, onSkip, onRetry }: {
           <StageArtifactsEmpty stage={stage} hasAnyArtifacts={artifacts.length > 0} />
         )}
         {groups.map(([type, list]) => (
-          <ArtifactGroup key={type} type={type} artifacts={list} />
+          <ArtifactGroup key={type} type={type} artifacts={list} focusArtifactId={focusArtifactId} />
         ))}
       </div>
     </section>
@@ -380,18 +290,33 @@ function StageArtifactsEmpty({ stage, hasAnyArtifacts }: {
       <ul className="mt-1 list-disc pl-4 text-xs text-t3">
         <li>本阶段共执行 {stage.attemptCount} 次，结果摘要：{stage.resultSummary || '（无）'}</li>
         {hasAnyArtifacts
-          ? <li>其他阶段存在产物——可在下方「资料历史」标签按阶段核对，或重试本阶段重新生成。</li>
+          ? <li>其他阶段存在产物——可在左侧产物导航或下方「资料历史」核对，或重试本阶段重新生成。</li>
           : <li>任务尚无任何产物；可重试本阶段，仍为空则属执行异常（结果未落库），请反馈。</li>}
       </ul>
     </div>
   );
 }
 
-/** 同类型产物组：最新版本默认展开，历史版本折叠可展开。 */
-function ArtifactGroup({ type, artifacts }: { type: string; artifacts: DevTaskArtifactView[] }) {
+/** 同类型产物组：最新版本默认展开；外部焦点（产物导航点击）定位并展开。 */
+function ArtifactGroup({ type, artifacts, focusArtifactId }: {
+  type: string;
+  artifacts: DevTaskArtifactView[];
+  focusArtifactId: string | null;
+}) {
   // 注意 Set 构造器需要数组：new Set(string) 会把 id 拆成字符集
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () => new Set(artifacts[0]?.id ? [artifacts[0].id] : []));
+  const groupRef = useRef<HTMLDivElement>(null);
+
+  // 焦点定位：导航点击的产物属于本组时展开并滚动到可见
+  useEffect(() => {
+    if (!focusArtifactId) return;
+    if (!artifacts.some(a => a.id === focusArtifactId)) return;
+    setExpandedIds(prev => new Set([...prev, focusArtifactId]));
+    requestAnimationFrame(() => {
+      groupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }, [focusArtifactId, artifacts]);
 
   const toggle = (id: string) => setExpandedIds(prev => {
     const next = new Set(prev);
@@ -400,7 +325,7 @@ function ArtifactGroup({ type, artifacts }: { type: string; artifacts: DevTaskAr
   });
 
   return (
-    <div className="rounded-sm border border-[var(--v2-border-hairline)] bg-sunken2">
+    <div ref={groupRef} className="rounded-sm border border-[var(--v2-border-hairline)] bg-sunken2">
       <div className="flex items-center gap-2 px-3 py-2 text-13">
         <FileText size={13} className="shrink-0 text-t3" aria-hidden />
         <span className="font-medium text-t1">{artifactTypeLabel(type)}</span>
@@ -408,7 +333,8 @@ function ArtifactGroup({ type, artifacts }: { type: string; artifacts: DevTaskAr
       </div>
       <ul className="flex flex-col">
         {artifacts.map((artifact, index) => (
-          <li key={artifact.id} className="border-t border-[var(--v2-border-hairline)]">
+          <li key={artifact.id} id={`devtask-artifact-${artifact.id}`}
+              className="border-t border-[var(--v2-border-hairline)]">
             <button type="button" onClick={() => toggle(artifact.id)}
                     className="panel-control flex w-full items-center gap-2 px-3 py-2 text-left text-13">
               {expandedIds.has(artifact.id)

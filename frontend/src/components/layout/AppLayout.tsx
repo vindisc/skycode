@@ -97,12 +97,13 @@ export function AppLayout({ children, shell = 'default' }: AppLayoutProps) {
 
     return (
         <div className="app-root app-workspace flex flex-col bg-app2 overflow-hidden">
-            {/* Header */}
-            <Header
-                onMenuClick={isDevTaskShell ? undefined : openSessionList}
-                showMenuButton={compactNavigation && !isDevTaskShell}
-                sessionNavHidden={isDevTaskShell}
-            />
+            {/* Header（devtask 外壳不渲染全局工具行——由 DevTaskWorkbench 顶栏+紧凑工具菜单替代） */}
+            {!isDevTaskShell && (
+                <Header
+                    onMenuClick={openSessionList}
+                    showMenuButton={compactNavigation}
+                />
+            )}
 
             {/* Main Layout */}
             <div className="app-body flex-1 min-h-0 flex overflow-hidden">

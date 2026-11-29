@@ -54,6 +54,7 @@ describe('AppLayout shell 变体', () => {
     expect(screen.queryByTestId('old-inspector')).not.toBeInTheDocument();
     expect(screen.queryByTestId('old-statusbar')).not.toBeInTheDocument();
     expect(screen.getByTestId('devtask-content')).toBeInTheDocument();
-    expect(screen.getByTestId('app-header')).toHaveAttribute('data-shell', 'devtask');
+    // 全局 Header 行由 DevTaskWorkbench 顶栏+紧凑工具菜单替代，不再渲染
+    expect(screen.queryByTestId('app-header')).not.toBeInTheDocument();
   });
 });
