@@ -227,13 +227,13 @@ ZhikunCode 使用 Kimi K3 在 2026-08-09 的连续开发记录中完成一个纯
 - 纯静态交付，无后端、无外部网络依赖，浏览器直接运行。
 - 公开材料包括代码、日志摘录、43 个 PNG 文件（42 个不同内容）及 5 段派生视频预览；预览不等于原始录屏。
 
-[![MOBA 原型录屏中的河道战斗](docs/case-studies/assets/king/videos/storyboard-frames/05-02.jpg)](https://king.skycode.xin/?demo=1)
+[![MOBA 原型录屏中的河道战斗](docs/case-studies/assets/king/videos/storyboard-frames/05-02.jpg)](https://king.zhikun.xin/?demo=1)
 
 **具体如何调试：** 浏览器运行状态显示约 100 个小兵聚集在地图拐角 `(-80,60)`；主 Agent 据此委派路径与分离逻辑修复，再运行长局检查。后续又定位并修复终局僵持、基地贴墙等问题。报告保留“运行取证→代码修改→复验”的记录，可用来核查分工和验证实际发生了什么。
 
 **[查看详细案例 →](https://zhikunqingtao.github.io/zhikuncode/case-studies/skycode%E5%BC%80%E5%8F%91%E7%8E%8B%E8%80%85%E8%8D%A3%E8%80%80.html)** ·
-**[在线试玩（5英雄选将）→](https://king.skycode.xin/)** ·
-**[自动演示（直接进入对局）→](https://king.skycode.xin/?demo=1)** ·
+**[在线试玩（5英雄选将）→](https://king.zhikun.xin/)** ·
+**[自动演示（直接进入对局）→](https://king.zhikun.xin/?demo=1)** ·
 **[了解评测方法 →](docs/case-studies/README.md)**
 
 ### AI 办公工具对比测评（宇树科技 · 截至 2026-08-30）
