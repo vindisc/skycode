@@ -47,6 +47,18 @@
 - **产物卡**：按类型分组、版本区分（最新默认展开+徽章）；顺带修复 `new Set(string)` 拆字符 bug（会导致任何版本都不展开）；「已通过但无产物」显示诊断空态。
 - 测试：AppLayout 隔离 / store 代次与失败保留 / channel 过滤 / 详情产物区共 16 用例；前端全量 1357 通过。
 
+## 空间型工作台（2026-11-29 第三轮，`a7438563`）
+
+按《开发任务空间型工作台需求与技术方案》完成（阶段 A/B/C 代码与测试；真实浏览器人工验收待用户执行）：
+
+- **三栏布局**（`DevTaskWorkspaceLayout`，单 DOM 响应式重排）：≥1440px Grid「左列（任务概览+产物导航）｜中央（阶段工作区）｜右（完整流程图）」；<1440px 单列流（横向流程步骤置顶）。中央最小宽度受 `minmax(560px,1fr)` 保护；整页仍是一个主纵向滚动容器。
+- **工作流图**（`DevTaskWorkflowMap`）：只读六阶段状态图——状态严格映射服务端 `stages`（文字标签+图标，不只靠颜色）；running 受控呼吸/流光全部 `motion-safe:`（尊重 prefers-reduced-motion），无真实 running 不播动效；节点为 button（Enter/Space 选中）只切换查看焦点；横竖两种朝向分别 aria-label「流程步骤」/「任务流程」。
+- **产物导航**（`DevTaskArtifactNavigator`）：按阶段分组、版本与「新」标记；点击定位中央对应阶段并展开产物（`ArtifactFocus` 提升至 Workbench，nonce 支持重复定位）；三态（刷新中/空/失败保留+重试）。
+- **顶栏合并**：AppLayout devtask 外壳不再渲染全局 Header；DevTaskWorkbench 自带顶栏 + `DevTaskToolbarMenu` 紧凑菜单（MCP/记忆/Skill/设置复用全局 dialogStore，外点/Esc 关闭）；旧聊天模式 Header 不变（隔离测试更新）。
+- **选择语义**：`pickFocusStage` 抽至 `stageSelection.ts`；用户手动选择不被焦点优先级抢回，任务切换统一重置；「开始阶段」按钮绑定焦点阶段常驻中央顶部（与后端 startStage=第一个未完结阶段语义一致，避免选中≠启动的错位）。
+- **实现踩坑**：首版布局渲染两份 DOM（单列流+三栏各一份）导致重复 id/aria 与测试重复匹配——改为单 DOM + Grid col/row-start 响应式摆放。
+- 测试：新增/更新 11 用例；前端全量 1364 通过。
+
 ## 已知不改（首期边界，与方案一致）
 
 - Bash/filesystem 无目录强隔离——UI 已明示 DEFAULT/AUTO_APPROVE 差异与授权共享范围。
