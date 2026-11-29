@@ -22,3 +22,10 @@ export function artifactTypeLabel(type: string): string {
 export function artifactTitleOf(artifact: DevTaskArtifactView): string {
   return artifact.title;
 }
+
+/** 仅展示可交付的阶段成果；执行进度、机器结构化结论和工作区地图留在内部流程上下文。 */
+export function isUserDeliverableArtifact(artifact: DevTaskArtifactView): boolean {
+  return artifact.artifactType !== 'workspace_map'
+    && artifact.artifactType !== 'progress_summary'
+    && !artifact.artifactType.endsWith('_structured');
+}

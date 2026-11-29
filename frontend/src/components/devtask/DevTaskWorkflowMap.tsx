@@ -148,7 +148,7 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
   };
 
   const edgePath = (d: string, state: EdgeState) => (
-    <path d={d} fill="none" stroke={EDGE_COLOR[state]} strokeWidth={state === 'idle' ? 1.2 : 2}
+    <path d={d} fill="none" style={{ stroke: EDGE_COLOR[state] }} strokeWidth={state === 'idle' ? 1.8 : 2.8}
           className={state === 'active' ? 'motion-safe:animate-pulse' : undefined} />
   );
 
@@ -165,17 +165,17 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
          className="cursor-pointer outline-none focus-visible:opacity-100">
         {selected && (
           <rect x={x - 3} y={y - NH / 2 - 3} width={NW + 6} height={NH + 6} rx={6}
-                fill="none" stroke="var(--v2-accent)" strokeWidth={2.4} />
+                fill="none" style={{ stroke: "var(--v2-accent)" }} strokeWidth={2.4} />
         )}
         <rect x={x} y={y - NH / 2} width={NW} height={NH} rx={4}
-              fill={meta.fill} stroke={meta.stroke}
+              style={{ fill: meta.fill, stroke: meta.stroke }}
               strokeWidth={stage.status === 'running' ? 2 : 1.2}
               strokeDasharray={stage.status === 'skipped' ? '4 3' : undefined}
               className={stage.status === 'running' ? 'motion-safe:animate-pulse' : undefined} />
-        <text x={MX} y={y - 4} textAnchor="middle" fontSize={12} fill={meta.text} fontWeight={selected ? 600 : 400}>
+        <text x={MX} y={y - 4} textAnchor="middle" fontSize={12} style={{ fill: meta.text }} fontWeight={selected ? 600 : 400}>
           {DEV_TASK_STAGE_LABELS[stage.stageKey]}
         </text>
-        <text x={MX} y={y + 11} textAnchor="middle" fontSize={9} fill={meta.text} opacity={0.85}>
+        <text x={MX} y={y + 11} textAnchor="middle" fontSize={9} style={{ fill: meta.text, opacity: 0.95 }}>
           {STATUS_LABEL[stage.status]}{extra ? ` · ${extra}` : ''}
         </text>
       </g>
@@ -194,13 +194,13 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
          className="cursor-pointer outline-none">
         {selected && (
           <polygon points={`${MX},${y - 30} ${MX + 54},${y} ${MX},${y + 30} ${MX - 54},${y}`}
-                   fill="none" stroke="var(--v2-accent)" strokeWidth={2.4} />
+                   fill="none" style={{ stroke: "var(--v2-accent)" }} strokeWidth={2.4} />
         )}
         <polygon points={`${MX},${y - 24} ${MX + 48},${y} ${MX},${y + 24} ${MX - 48},${y}`}
-                 fill={meta.fill} stroke={meta.stroke} strokeWidth={selected ? 2 : 1.4}
+                 style={{ fill: meta.fill, stroke: meta.stroke }} strokeWidth={selected ? 2 : 1.4}
                  strokeDasharray={gate.state === 'no' ? '4 3' : undefined} />
-        <text x={MX} y={y - 2} textAnchor="middle" fontSize={9} fill={meta.text}>{gate.info.question}</text>
-        <text x={MX} y={y + 10} textAnchor="middle" fontSize={9} fill={meta.text}
+        <text x={MX} y={y - 2} textAnchor="middle" fontSize={9} style={{ fill: meta.text }}>{gate.info.question}</text>
+        <text x={MX} y={y + 10} textAnchor="middle" fontSize={9} style={{ fill: meta.text }}
               fontWeight={gate.state === 'pending-judgment' ? 700 : 400}>
           {meta.label}
         </text>
@@ -221,8 +221,8 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
         {edgePath(`M ${MX} ${Y.requirement + NH / 2} L ${MX} ${Y.gate1 - 24}`, 'done')}
         {edgePath(`M ${MX} ${Y.gate1 + 24} L ${MX} ${Y.design - NH / 2}`, gateDesign.state === 'yes' ? 'done' : 'idle')}
         <path d={`M ${MX + 48} ${Y.gate1} L ${BX} ${Y.gate1} L ${BX} ${Y.implementation} L ${MX + NW / 2} ${Y.implementation}`}
-              fill="none" stroke={gateDesign.state === 'no' ? 'var(--v2-border-outline)' : 'var(--v2-border-hairline)'}
-              strokeWidth={gateDesign.state === 'no' ? 2 : 1.2} strokeDasharray="4 3" />
+              fill="none" style={{ stroke: gateDesign.state === 'no' ? 'var(--v2-border-outline)' : 'var(--v2-text-3)' }}
+              strokeWidth={gateDesign.state === 'no' ? 2.4 : 1.8} strokeDasharray="4 3" />
         {byKey('design') && byKey('implementation')
           && edgePath(`M ${MX} ${Y.design + NH / 2} L ${MX} ${Y.implementation - NH / 2}`,
             trunkEdgeState(byKey('design')!, byKey('implementation')!))}
@@ -231,22 +231,22 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
             trunkEdgeState(byKey('implementation')!, byKey('test_plan')!))}
         {edgePath(`M ${MX} ${Y.gate2 + 24} L ${MX} ${Y.test_plan - NH / 2}`, gateTestPlan.state === 'yes' ? 'done' : 'idle')}
         <path d={`M ${MX + 48} ${Y.gate2} L ${BX} ${Y.gate2} L ${BX} ${Y.testExecution} L ${MX + NW / 2} ${Y.testExecution}`}
-              fill="none" stroke={gateTestPlan.state === 'no' ? 'var(--v2-border-outline)' : 'var(--v2-border-hairline)'}
-              strokeWidth={gateTestPlan.state === 'no' ? 2 : 1.2} strokeDasharray="4 3" />
+              fill="none" style={{ stroke: gateTestPlan.state === 'no' ? 'var(--v2-border-outline)' : 'var(--v2-text-3)' }}
+              strokeWidth={gateTestPlan.state === 'no' ? 2.4 : 1.8} strokeDasharray="4 3" />
         {byKey('test_plan') && te
           && edgePath(`M ${MX} ${Y.test_plan + NH / 2} L ${MX} ${Y.testExecution - NH / 2}`,
             trunkEdgeState(byKey('test_plan')!, te!))}
         {edgePath(`M ${MX} ${Y.testExecution + NH / 2} L ${MX} ${Y.acceptance - NH / 2}`, passEdge)}
         {repair.visible && (
           <path d={`M ${MX + NW / 2} ${Y.testExecution - 10} L 322 ${Y.testExecution - 14} L 322 ${Y.testExecution - 32} L ${MX + NW / 2} ${Y.testExecution - 28}`}
-                fill="none" stroke="var(--v2-err)" strokeWidth={repair.state === 'active' ? 2 : 1.4}
+                fill="none" style={{ stroke: "var(--v2-err)" }} strokeWidth={repair.state === 'active' ? 2 : 1.4}
                 strokeDasharray="3 3" className={repair.state === 'active' ? 'motion-safe:animate-pulse' : undefined} />
         )}
         <path d={`M ${MX + NW / 2} ${Y.testExecution + 14} L ${HX - 56} ${HY - 14} L ${HX - 56} ${HY}`}
-              fill="none" stroke={EDGE_COLOR[humanEdge]} strokeWidth={humanEdge === 'idle' ? 1.2 : 2}
+              fill="none" style={{ stroke: EDGE_COLOR[humanEdge] }} strokeWidth={humanEdge === 'idle' ? 1.8 : 2.8}
               strokeDasharray={humanEdge === 'idle' ? '4 3' : undefined} />
         <path d={`M ${HX} ${HY + 20} L ${HX} ${Y.acceptance - 10} L ${MX + NW / 2} ${Y.acceptance}`}
-              fill="none" stroke={EDGE_COLOR[humanEdge]} strokeWidth={humanEdge === 'idle' ? 1.2 : 2}
+              fill="none" style={{ stroke: EDGE_COLOR[humanEdge] }} strokeWidth={humanEdge === 'idle' ? 1.8 : 2.8}
               strokeDasharray={humanEdge === 'idle' ? '4 3' : undefined} />
 
         {/* 边标签 */}
@@ -260,8 +260,8 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
 
         {/* 开始节点 */}
         <rect x={MX - 34} y={Y.start - 10} width={68} height={20} rx={10}
-              fill="var(--v2-bg-sunken)" stroke="var(--v2-border-hairline)" />
-        <text x={MX} y={Y.start + 4} textAnchor="middle" fontSize={10} fill="var(--v2-text-3)">开始任务</text>
+              style={{ fill: "var(--v2-bg-sunken)", stroke: "var(--v2-border-outline)" }} />
+        <text x={MX} y={Y.start + 4} textAnchor="middle" fontSize={10} style={{ fill: "var(--v2-text-2)" }}>开始任务</text>
 
         {/* 阶段节点 */}
         {byKey('requirement') && stageNode(byKey('requirement')!, Y.requirement)}
@@ -285,13 +285,12 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
            onKeyDown={onActivate(() => byKey('acceptance') && onSelectNode({ kind: 'stage', stageId: byKey('acceptance')!.id }))}
            className="cursor-pointer outline-none">
           <rect x={HX - 52} y={HY - 20} width={104} height={40} rx={4}
-                fill={humanEdge !== 'idle' ? 'var(--v2-warn-soft)' : 'var(--v2-bg-sunken)'}
-                stroke={humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-border-hairline)'}
+                style={{ fill: humanEdge !== 'idle' ? 'var(--v2-warn-soft)' : 'var(--v2-bg-sunken)', stroke: humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-text-3)' }}
                 strokeWidth={1.2} />
           <text x={HX} y={HY - 2} textAnchor="middle" fontSize={10}
-                fill={humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-text-3)'}>人工确认</text>
+                style={{ fill: humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-text-2)' }}>人工确认</text>
           <text x={HX} y={HY + 11} textAnchor="middle" fontSize={8}
-                fill={humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-text-3)'}>例外/轮数上限</text>
+                style={{ fill: humanEdge !== 'idle' ? 'var(--v2-warn)' : 'var(--v2-text-2)' }}>例外/轮数上限</text>
         </g>
       </svg>
       <p className="mt-1 shrink-0 text-[11px] leading-relaxed text-t3">

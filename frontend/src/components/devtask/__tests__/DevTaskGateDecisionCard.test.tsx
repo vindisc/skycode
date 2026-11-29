@@ -39,27 +39,36 @@ beforeEach(() => {
 });
 
 describe('DevTaskGateDecisionCard', () => {
-  it('当前 pending 阶段：显示「是，开始技术方案」与「否，本次不需要」', () => {
+  it('当前 pending 阶段：显示精简的「是 / 否」选择，默认不显示理由框', () => {
     render(<DevTaskGateDecisionCard stage={stage('pending')} onVisitStage={vi.fn()} />);
-    expect(screen.getByRole('button', { name: /是，开始技术方案/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /否，本次不需要/ })).toBeInTheDocument();
-    expect(screen.getByText(/待判断——请选择本次是否需要/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '是' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '否' })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('填写跳过理由')).not.toBeInTheDocument();
   });
 
-  it('选「否」必须填写理由；填写后提交 skip', async () => {
+  it('点击「否」后才显示理由输入；填写后确认跳过', async () => {
     render(<DevTaskGateDecisionCard stage={stage('pending')} onVisitStage={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /否，本次不需要/ }));
-    expect(screen.getByText(/必须填写理由/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '否' }));
+    expect(screen.getByPlaceholderText('填写跳过理由')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '确认跳过' })).toBeDisabled();
     expect(devTaskApi.skipStage).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByPlaceholderText(/不需要单独方案/), { target: { value: '改动很小' } });
-    fireEvent.click(screen.getByRole('button', { name: /否，本次不需要/ }));
+    fireEvent.change(screen.getByPlaceholderText('填写跳过理由'), { target: { value: '改动很小' } });
+    fireEvent.click(screen.getByRole('button', { name: '确认跳过' }));
     await waitFor(() => expect(devTaskApi.skipStage).toHaveBeenCalledWith('t1', 'st-design', '改动很小'));
+  });
+
+  it('取消跳过后收起理由输入', () => {
+    render(<DevTaskGateDecisionCard stage={stage('pending')} onVisitStage={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '否' }));
+    fireEvent.change(screen.getByPlaceholderText('填写跳过理由'), { target: { value: '暂不需要' } });
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.queryByPlaceholderText('填写跳过理由')).not.toBeInTheDocument();
   });
 
   it('选「是」调用阶段级 start（精确启动关联阶段）', async () => {
     render(<DevTaskGateDecisionCard stage={stage('pending')} onVisitStage={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /是，开始技术方案/ }));
+    fireEvent.click(screen.getByRole('button', { name: '是' }));
     await waitFor(() => expect(devTaskApi.startStage).toHaveBeenCalledWith('t1', 'st-design'));
   });
 
@@ -68,13 +77,13 @@ describe('DevTaskGateDecisionCard', () => {
       stage={stage('skipped', { skipReason: '不需要方案' })} onVisitStage={vi.fn()} />);
     expect(screen.getByText(/已选择「否」/)).toBeInTheDocument();
     expect(screen.getByText(/理由：不需要方案/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /是，开始/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '是' })).not.toBeInTheDocument();
   });
 
   it('未到达（pending 但非当前阶段）：只说明，不给操作', () => {
     useDevTaskStore.setState({ detail: Object.assign({}, detail, { currentStageKey: 'requirement' }) } as never);
     render(<DevTaskGateDecisionCard stage={stage('pending')} onVisitStage={vi.fn()} />);
     expect(screen.getByText(/未到达/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /是，开始/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '是' })).not.toBeInTheDocument();
   });
 });

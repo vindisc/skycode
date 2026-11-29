@@ -8,6 +8,7 @@ import { ChevronDown, ChevronRight, FileText, Loader2, RefreshCw } from 'lucide-
 import { useMemo, useState } from 'react';
 import { useDevTaskStore } from '../../store/devTaskStore';
 import { DEV_TASK_STAGE_LABELS, type DevTaskArtifactView, type DevTaskStageView } from '../../types/devtask';
+import { isUserDeliverableArtifact } from './artifactMeta';
 
 const ARTIFACT_TYPE_SHORT: Record<string, string> = {
   workspace_map: '地图',
@@ -32,10 +33,11 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
   const loadArtifacts = useDevTaskStore(s => s.loadArtifacts);
   const currentTaskId = useDevTaskStore(s => s.currentTaskId);
   const [collapsedStages, setCollapsedStages] = useState<Set<string>>(new Set());
+  const deliverables = useMemo(() => artifacts.filter(isUserDeliverableArtifact), [artifacts]);
 
   const grouped = useMemo(() => {
     const byStage = new Map<string, DevTaskArtifactView[]>();
-    for (const artifact of artifacts) {
+    for (const artifact of deliverables) {
       const key = artifact.stageId ?? '';
       const list = byStage.get(key) ?? [];
       list.push(artifact);
@@ -53,7 +55,7 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
       groups.push({ stage: null, items: (byStage.get('') ?? []).sort((a, b) => b.version - a.version) });
     }
     return groups;
-  }, [artifacts, stages]);
+  }, [deliverables, stages]);
 
   const toggleStage = (stageId: string) => setCollapsedStages(prev => {
     const next = new Set(prev);
@@ -64,8 +66,8 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
   return (
     <section className="flex min-h-0 flex-col rounded-md border border-[var(--v2-border-hairline)] bg-surface2">
       <header className="flex items-center gap-1.5 px-3 py-2 text-13">
-        <span className="font-semibold text-t2">产物</span>
-        <span className="text-xs text-t3">（{artifacts.length}）</span>
+        <span className="font-semibold text-t2">交付物</span>
+        <span className="text-xs text-t3">（{deliverables.length}）</span>
         {refreshing && <Loader2 size={12} className="animate-spin text-t3" aria-label="刷新中" />}
         {currentTaskId && !refreshing && (
           <button type="button" onClick={() => void loadArtifacts(currentTaskId)}
@@ -81,13 +83,13 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
         </p>
       )}
       <div className="flex flex-col pb-2">
-        {artifacts.length === 0 && !refreshing && !error && (
-          <p className="px-3 py-2 text-xs text-t3">暂无产物（阶段完成后自动出现）</p>
+        {deliverables.length === 0 && !refreshing && !error && (
+          <p className="px-3 py-2 text-xs text-t3">阶段完成后，交付物会显示在这里</p>
         )}
-        {onShowAll && artifacts.length > 0 && (
+        {onShowAll && deliverables.length > 0 && (
           <button type="button" onClick={onShowAll}
                   className="panel-control mx-2 mt-1 flex min-h-9 items-center justify-center gap-1 rounded-sm border border-[var(--v2-border-hairline)] text-xs text-t2">
-            查看全部产物（{artifacts.length}）→
+            查看全部交付物（{deliverables.length}）→
           </button>
         )}
         {grouped.map(({ stage, items }) => {
@@ -96,15 +98,16 @@ export function DevTaskArtifactNavigator({ stages, onFocusArtifact, onShowAll }:
           return (
             <div key={key} className="border-t border-[var(--v2-border-hairline)] first:border-t-0">
               <button type="button" onClick={() => toggleStage(key)}
-                      className="panel-control flex w-full items-center gap-1 px-3 py-1.5 text-left text-xs text-t3">
+                      aria-expanded={!collapsed}
+                      className="panel-control flex min-h-9 w-full items-center gap-1 px-3 py-1.5 text-left text-xs text-t3">
                 {collapsed
                   ? <ChevronRight size={11} aria-hidden />
                   : <ChevronDown size={11} aria-hidden />}
                 <span className="font-medium">{stage ? DEV_TASK_STAGE_LABELS[stage.stageKey] : '未关联阶段'}</span>
-                <span className="ml-auto">{items.length}{collapsed && items.length > 1 ? `（默认显示最新）` : ''}</span>
+                <span className="ml-auto">{items.length}</span>
               </button>
               <ul>
-                {(collapsed ? items.slice(0, 1) : items).map((artifact, index) => (
+                {(!collapsed ? items : []).map((artifact, index) => (
                     <li key={artifact.id}>
                       <button type="button"
                               onClick={() => onFocusArtifact(artifact)}

@@ -22,6 +22,7 @@ export function DevTaskGateDecisionCard({ stage, onVisitStage }: {
   const refreshDetail = useDevTaskStore(s => s.refreshDetail);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
+  const [skipReasonOpen, setSkipReasonOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const gate = resolveGate(stage, detail?.currentStageKey ?? null);
@@ -46,15 +47,13 @@ export function DevTaskGateDecisionCard({ stage, onVisitStage }: {
 
   const decideNo = async () => {
     if (!detail || !stage) return;
-    if (!reason.trim()) {
-      setError('选择「否」必须填写理由（用于审计）');
-      return;
-    }
+    if (!reason.trim()) return;
     setBusy(true);
     setError(null);
     try {
       await devTaskApi.skipStage(detail.id, stage.id, reason.trim());
       setReason('');
+      setSkipReasonOpen(false);
       await refreshDetail();
     } catch (e) {
       setError(e instanceof Error ? e.message : '跳过失败');
@@ -69,11 +68,7 @@ export function DevTaskGateDecisionCard({ stage, onVisitStage }: {
         <span aria-hidden className="text-base text-t2">◇</span>
         <h3 className="text-15 font-semibold text-t1">{gate.info.question}</h3>
       </header>
-      <p className="mt-1.5 text-xs text-t3">
-        关联阶段：{stageLabel}
-        {gate.state === 'unreached' && ' · 未到达（前置阶段完成后再判断）'}
-        {gate.state === 'pending-judgment' && ' · 待判断——请选择本次是否需要'}
-      </p>
+      <p className="mt-1.5 text-xs text-t3">{stageLabel}{gate.state === 'unreached' ? ' · 未到达' : ''}</p>
 
       {gate.state === 'yes' && (
         <p className="mt-3 flex items-center gap-1.5 text-13 text-ok">
@@ -92,31 +87,42 @@ export function DevTaskGateDecisionCard({ stage, onVisitStage }: {
           <div className="mt-4 flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => void decideYes()}
+              onClick={() => { setSkipReasonOpen(false); setReason(''); setError(null); void decideYes(); }}
               disabled={busy}
               className="panel-control flex min-h-11 items-center gap-1.5 rounded-sm bg-accent2 px-4 text-13 font-medium text-white disabled:opacity-40"
             >
-              <Play size={14} aria-hidden />是，开始{stageLabel}
+              <Play size={14} aria-hidden />是
             </button>
             <button
               type="button"
-              onClick={() => void decideNo()}
+              onClick={() => { setSkipReasonOpen(true); setError(null); }}
               disabled={busy}
               className="panel-control flex min-h-11 items-center gap-1.5 rounded-sm bg-sunken2 px-4 text-13 font-medium text-t2 hover:bg-hover2 disabled:opacity-40"
             >
-              <SkipForward size={14} aria-hidden />否，本次不需要
+              <SkipForward size={14} aria-hidden />否
             </button>
           </div>
-          <label className="mt-3 block text-xs text-t2">
-            选「否」的理由（必填，进入任务审计）
-            <input
-              value={reason}
-              onChange={e => setReason(e.target.value)}
-              disabled={busy}
-              placeholder="例：改动很小，不需要单独方案"
-              className="mt-1 w-full rounded-sm border border-[var(--v2-border-outline)] bg-sunken2 px-2.5 py-2 text-13 text-t1 outline-none focus:border-accent2"
-            />
-          </label>
+          {skipReasonOpen && (
+            <div className="mt-3 flex flex-col gap-2">
+              <label className="text-xs text-t2">
+                <span className="sr-only">跳过理由</span>
+                <input
+                  autoFocus
+                  value={reason}
+                  onChange={e => setReason(e.target.value)}
+                  disabled={busy}
+                  placeholder="填写跳过理由"
+                  className="w-full rounded-sm border border-[var(--v2-border-outline)] bg-sunken2 px-2.5 py-2 text-13 text-t1 outline-none focus:border-accent2"
+                />
+              </label>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => void decideNo()} disabled={busy || !reason.trim()}
+                        className="panel-control min-h-9 rounded-sm bg-accent2 px-3 text-13 font-medium text-white disabled:opacity-40">确认跳过</button>
+                <button type="button" onClick={() => { setSkipReasonOpen(false); setReason(''); setError(null); }} disabled={busy}
+                        className="panel-control min-h-9 rounded-sm px-3 text-13 text-t2">取消</button>
+              </div>
+            </div>
+          )}
         </>
       )}
 
@@ -127,7 +133,7 @@ export function DevTaskGateDecisionCard({ stage, onVisitStage }: {
       {stage && (
         <button type="button" onClick={() => onVisitStage(stage.id)}
                 className="panel-control mt-4 min-h-9 rounded-sm px-3 text-13 text-accent2 hover:underline">
-          查看{stageLabel}阶段详情与产物 →
+          查看{stageLabel} →
         </button>
       )}
     </section>

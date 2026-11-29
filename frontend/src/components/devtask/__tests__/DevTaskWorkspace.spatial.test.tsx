@@ -81,6 +81,14 @@ describe('DevTaskArtifactNavigator', () => {
     const onFocus = vi.fn();
     render(<DevTaskArtifactNavigator stages={STAGES} onFocusArtifact={onFocus} />);
     expect(screen.getByText('需求分析')).toBeInTheDocument(); // 分组头
+    expect(screen.getByText('交付物').parentElement).toHaveTextContent('交付物（1）');
+    expect(screen.queryByText(/地图 v1/)).not.toBeInTheDocument(); // 工作区地图是内部上下文
+    const group = screen.getByRole('button', { name: /需求分析/ });
+    fireEvent.click(group);
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(/需求 v1/)).not.toBeInTheDocument();
+    fireEvent.click(group);
+    expect(group).toHaveAttribute('aria-expanded', 'true');
     const item = screen.getByText(/需求 v1/);
     fireEvent.click(item.closest('button')!);
     expect(onFocus).toHaveBeenCalledWith(expect.objectContaining({ id: 'a1', stageId: 's1' }));

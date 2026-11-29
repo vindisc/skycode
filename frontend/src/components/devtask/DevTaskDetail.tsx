@@ -21,7 +21,7 @@ import {
 } from '../../types/devtask';
 import { pickFocusStage } from './stageSelection';
 import { resolveGate } from './workflowModel';
-import { artifactTypeLabel } from './artifactMeta';
+import { artifactTypeLabel, isUserDeliverableArtifact } from './artifactMeta';
 import { DevTaskWorkspaceLayout } from './DevTaskWorkspaceLayout';
 import { DevTaskOverviewPanel } from './DevTaskOverviewPanel';
 import { DevTaskArtifactNavigator } from './DevTaskArtifactNavigator';
@@ -278,7 +278,7 @@ function StageWorkspace({ stage, busy, focusArtifactId, focusNonce, onSkip, onRe
   const currentTaskId = useDevTaskStore(s => s.currentTaskId);
 
   const stageArtifacts = useMemo(
-    () => artifacts.filter(a => a.stageId === stage.id),
+    () => artifacts.filter(a => a.stageId === stage.id && isUserDeliverableArtifact(a)),
     [artifacts, stage.id],
   );
   const groups = useMemo(() => {
@@ -387,6 +387,15 @@ function ArtifactGroup({ type, artifacts, focusArtifactId, focusNonce }: {
   // 注意 Set 构造器需要数组：new Set(string) 会把 id 拆成字符集
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
     () => new Set(artifacts[0]?.id ? [artifacts[0].id] : []));
+  const artifactIds = artifacts.map(a => a.id).join('|');
+  useEffect(() => {
+    setExpandedIds(prev => {
+      const existing = new Set(artifacts.map(a => a.id));
+      const retained = [...prev].filter(id => existing.has(id));
+      if (artifacts[0]?.id && !retained.includes(artifacts[0].id)) retained.unshift(artifacts[0].id);
+      return new Set(retained);
+    });
+  }, [artifactIds]);
   const groupRef = useRef<HTMLDivElement>(null);
 
   // 焦点定位：导航点击的产物属于本组时展开并滚动到可见；

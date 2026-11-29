@@ -104,9 +104,14 @@ describe('DevTaskDetail 产物区', () => {
     fireEvent.click(within(screen.getByLabelText('流程步骤')).getByRole('button', { name: /需求分析/ }));
     expect(screen.getByText('第二版正文')).toBeInTheDocument();   // 最新版本默认展开
     expect(screen.queryByText('第一版正文')).not.toBeInTheDocument(); // 旧版本默认折叠
-    expect(screen.getAllByText('最新')).toHaveLength(2); // 两个类型组各有最新版本
+    expect(screen.getAllByText('最新')).toHaveLength(1); // 仅展示正式交付物
     expect(screen.getByText(/2 个版本/)).toBeInTheDocument();
-    expect(screen.getByText('工作区地图')).toBeInTheDocument();
+    expect(screen.queryByText('工作区地图')).not.toBeInTheDocument();
+    expect(screen.queryByText(/结构化/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /需求摘要 v2/ }));
+    expect(screen.queryByText('第二版正文')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /需求摘要 v2/ }));
+    expect(screen.getByText('第二版正文')).toBeInTheDocument();
   });
 
   it('阶段已通过但无产物显示诊断空态（不是静默 0 条）', async () => {
