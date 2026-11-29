@@ -11,6 +11,8 @@ import { BrandLogo } from '@/components/ui/BrandLogo';
 
 import { useEffect } from 'react';
 import { Menu, Settings, Loader2, Cable, Brain, Puzzle, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { ListChecks } from 'lucide-react';
+import { useDevTaskStore } from '../../store/devTaskStore';
 import { useSessionStore } from '@/store/sessionStore';
 import { useDialogStore } from '@/store/dialogStore';
 import { useAppUiStore } from '@/store/appUiStore';
@@ -137,6 +139,17 @@ export function Header({ onMenuClick, showMenuButton = false }: HeaderProps) {
 
                 {/* MCP / 记忆 / Skill / 设置：装在同一个带描边的按钮组里，组内用细分隔线隔开（悬停有名称提示） */}
                 <div className="app-tool-group">
+                <button
+                    onClick={() => useDevTaskStore.getState().panelActive
+                        ? useDevTaskStore.getState().closePanel()
+                        : useDevTaskStore.getState().openPanel()}
+                    className={TOOL_BUTTON_CLASS}
+                    title="开发任务（需求→方案→实现→测试→验收）"
+                    aria-label="开发任务"
+                    aria-pressed={useDevTaskStore(s => s.panelActive)}
+                >
+                    <ListChecks size={18} />
+                </button>
                 <button onClick={() => openDialog('mcp')} className={TOOL_BUTTON_CLASS} title="MCP 管理" aria-label="MCP 管理" aria-haspopup="dialog">
                     <Cable className="w-4 h-4" aria-hidden="true" />
                 </button>

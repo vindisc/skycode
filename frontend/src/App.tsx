@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import { AppLayout } from '@/components/layout';
 import { MessageList } from '@/components/message';
+import { DevTaskWorkbench } from './components/devtask/DevTaskWorkbench';
+import { useDevTaskStore } from './store/devTaskStore';
+
 import type { MessageListHandle } from '@/components/message';
 import { EmptyHero } from '@/components/message/EmptyHero';
 import { JourneyVerifyPanel } from '@/components/verify/JourneyVerifyPanel';
@@ -84,6 +87,8 @@ function App() {
   const { status, sessionId } = useSessionStore();
   const mergeBlocked = useSessionMergeStore(s => !!sessionId && selectMergeSourceIds(s).includes(sessionId));
   const workbenchEnabled = useWorkbenchViewStore(s => s.enabled);
+  // 开发任务面板：与聊天工作台互斥渲染，互不迁移状态
+  const devTaskPanelActive = useDevTaskStore(s => s.panelActive);
   const viewMode = useWorkbenchViewStore(s => s.viewMode);
   // 手机和平板按可视视口布局，键盘高度仅用于消息滚动。
   const { isMobile, isTablet } = useResponsive();
@@ -515,6 +520,15 @@ function App() {
       setInterruptConfirmOpen(false);
     }
   }, [interruptConfirmOpen, status]);
+
+  if (devTaskPanelActive) {
+    // 新模式：整面替换为开发任务工作台；退出即回到原聊天状态（不迁移、不重置）
+    return (
+      <AppLayout>
+        <DevTaskWorkbench />
+      </AppLayout>
+    );
+  }
 
   return (
     <>
