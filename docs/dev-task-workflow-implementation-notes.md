@@ -69,6 +69,17 @@
 - 右栏加宽 minmax(340,420)，中央最小 520；窄屏横向步骤条保留 ◇ 判断语义与回路标签。
 - 测试：workflowModel 8 用例 + 组件适配；前端全量 1372 通过。
 
+## 实测反馈修订（2026-11-29 第五轮，`d3c7c490`）
+
+四个实测问题全部修复并部署：
+
+1. **三栏同滚** → ≥1440px 三栏受视口高度约束（外层 overflow-hidden + grid h-full），中央列唯一 overflow-y-auto；左栏/流程图常驻。纵向流程图纯 SVG 化（preserveAspectRatio="xMidYMin meet"）随右栏高度等比完整显示。
+2. **菱形无选中反馈/无决策入口** → SelectedNode 联合焦点（stage|gate 独立）；菱形选中双描边 + aria-pressed；中央统一分支决策卡（DevTaskGateDecisionCard）：「是，开始{阶段}」「否，本次不需要（理由必填）」。
+3. **「没有可开始的阶段」根因修复** → pickFocusStage 优先级改为 running→waiting→blocked/failed→下一个待执行→最近完成（原 lastPassed 遮蔽 nextPending）。
+4. **阶段级启动 API** → POST /api/dev-tasks/{taskId}/stages/{stageId}/start：仅当目标为 firstOpenStage 且 pending 时启动，否则 409 DEVTASK_STAGE_NOT_CURRENT；「是」精确启动菱形所指阶段。
+
+附带：产物导航摘要化（每组默认最新 1 条 + 查看全部切中央资料标签）；后端 21 测试、前端 1377 测试全绿。
+
 ## 已知不改（首期边界，与方案一致）
 
 - Bash/filesystem 无目录强隔离——UI 已明示 DEFAULT/AUTO_APPROVE 差异与授权共享范围。
