@@ -386,6 +386,9 @@ public final class AuthorizationService {
             prompt.put("reason", reason(operation));
             prompt.put("riskLevel", operation.risk().name().toLowerCase());
             prompt.put("inputSummary", operation.redactedSummary());
+            if ("bash-v2".equals(operation.analyzerId()) && subject.rootSessionId().startsWith("devtask-")) {
+                prompt.put("reviewCommand", analyzers.reviewShellCommand(executionInput.getString("command", "")));
+            }
             prompt.put("operationHash", operation.operationHash());
             List<Map<String, String>> decisionOptions = options(scopes);
             prompt.put("options", decisionOptions);

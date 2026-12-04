@@ -4,7 +4,7 @@
  * 由 DevTaskWorkspaceLayout 按 ≥1440 三栏 / 中小屏单列流承载；整页唯一主纵向滚动容器；
  * 发言框固定底部、自动增高。查看选择（阶段/产物焦点）由 DevTaskWorkbench 提升持有。
  */
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -19,6 +19,7 @@ import {
   DEV_TASK_STAGE_STATUS_LABELS,
   type DevTaskArtifactView,
   type DevTaskEventView,
+  type DevTaskPendingInteraction,
   type DevTaskStageView,
 } from '../../types/devtask';
 import { pickFocusStage } from './stageSelection';
@@ -31,6 +32,7 @@ import { DevTaskWorkflowMap } from './DevTaskWorkflowMap';
 import { DevTaskGateDecisionCard } from './DevTaskGateDecisionCard';
 import { GATES } from './workflowModel';
 import type { ArtifactFocus, SelectedNode } from './DevTaskWorkbench';
+import { ElicitationDialog } from '../dialog/ElicitationDialog';
 
 export { pickFocusStage } from './stageSelection';
 
@@ -67,6 +69,7 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
   const approvalSectionRef = useRef<HTMLElement>(null);
   const interactionSectionRef = useRef<HTMLElement>(null);
   const pendingInteractions = useDevTaskStore(s => s.pendingInteractions);
+  const hasQuestion = pendingInteractions.some(interaction => interaction.interactionType === 'elicitation');
   // 无归属阶段的产物（阶段行被删后 stageId 为空）无法在工作区定位 → 打开「资料历史」
   const focusWithoutStage = artifactFocus !== null && artifactFocus.stageId === '';
   useEffect(() => {
@@ -192,10 +195,10 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
                 </>
               ) : pendingInteractions.length > 0 && !taskTerminal ? (
                 <>
-                  <span className="px-2 text-13 font-medium text-warnstrong dark:text-warn">等待工具授权</span>
+                  <span className="px-2 text-13 font-medium text-warnstrong dark:text-warn">{hasQuestion ? '等待回答' : '等待工具授权'}</span>
                   <button type="button" onClick={() => {
                     scrollCenterTo(interactionSectionRef.current);
-                  }} className="panel-control min-h-10 rounded-sm bg-accent2 px-4 text-13 font-medium text-white">查看授权</button>
+                  }} className="panel-control min-h-10 rounded-sm bg-accent2 px-4 text-13 font-medium text-white">{hasQuestion ? '查看提问' : '查看授权'}</button>
                 </>
               ) : runningStage ? (
                 <span className="flex min-h-10 items-center gap-2 px-2 text-13 font-medium text-accent2-strong dark:text-accent2">
@@ -628,82 +631,142 @@ function ApprovalCard({ sectionRef, waiting, onActed }: { sectionRef: RefObject<
 
 function PendingInteractionCard({ sectionRef }: { sectionRef: RefObject<HTMLElement> }) {
   const pending = useDevTaskStore(s => s.pendingInteractions);
-  const detail = useDevTaskStore(s => s.detail);
+  const taskId = useDevTaskStore(s => s.detail?.id);
   const removeInteraction = useDevTaskStore(s => s.removeInteraction);
+  const loadPendingInteractions = useDevTaskStore(s => s.loadPendingInteractions);
   const [busy, setBusy] = useState(false);
-  const ackedRef = useRef<Set<string>>(new Set());
+  const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
+  const acked = useRef(new Set<string>());
+  const submitting = useRef(false);
+  const closeQuestion = useCallback(() => setActiveQuestionId(null), []);
 
   useEffect(() => {
-    // 弹出即 ACK（进入 5 分钟决定窗口）；按 (任务, 交互, 投递代次) 记账，detail 刷新不重发
-    if (detail && pending.length > 0) {
-      for (const interaction of pending) {
-        const ackKey = `${detail.id}:${interaction.interactionId}:${interaction.deliveryGeneration}`;
-        if (ackedRef.current.has(ackKey)) continue;
-        ackedRef.current.add(ackKey);
-        ackDevTaskInteraction(detail.id, interaction.interactionId, interaction.deliveryGeneration);
+    if (!taskId) return;
+    const liveKeys = new Set<string>();
+    for (const interaction of pending) {
+      if (interaction.deliveryGeneration < 1 || interaction.decisionDeadlineAt > 0) continue;
+      const key = `${taskId}:${interaction.interactionId}:${interaction.deliveryGeneration}`;
+      liveKeys.add(key);
+      if (!acked.current.has(key) && ackDevTaskInteraction(taskId, interaction.interactionId, interaction.deliveryGeneration)) {
+        acked.current.add(key);
       }
     }
-  }, [detail, pending]);
+    for (const key of acked.current) if (!liveKeys.has(key)) acked.current.delete(key);
+  }, [taskId, pending]);
 
-  if (!detail || pending.length === 0) return null;
+  if (!taskId || pending.length === 0) return null;
 
-  const decide = async (interactionId: string, optionId: string, allow: boolean) => {
-    const interaction = pending.find(i => i.interactionId === interactionId);
-    if (!interaction) return;
+  const decide = async (interaction: DevTaskPendingInteraction, decision: Parameters<typeof devTaskApi.decideInteraction>[2]) => {
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     try {
-      await devTaskApi.decideInteraction(detail.id, interactionId, {
-        expectedVersion: interaction.version ?? 0,
-        decision: allow ? 'allow' : 'deny',
-        optionId,
-        operationHash: interaction.operationHash,
-        deliveryGeneration: interaction.deliveryGeneration,
-      });
-      removeInteraction(interactionId);
-    } catch (e) {
-      useDevTaskStore.getState().setActionError(`授权失败：${e instanceof Error ? e.message : '未知错误'}`);
+      await devTaskApi.decideInteraction(taskId, interaction.interactionId, decision);
+      if (useDevTaskStore.getState().currentTaskId === taskId) {
+        removeInteraction(interaction.interactionId);
+        void loadPendingInteractions(taskId);
+      }
+    } catch (error) {
+      void loadPendingInteractions(taskId);
+      throw error;
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
 
+  const decidePermission = (interaction: DevTaskPendingInteraction, option: DevTaskPendingInteraction['options'][number]) => {
+    void decide(interaction, {
+      expectedVersion: interaction.version,
+      decision: option.decision === 'allow' ? 'allow' : 'deny',
+      optionId: option.optionId,
+      operationHash: interaction.operationHash,
+      deliveryGeneration: interaction.deliveryGeneration,
+    }).catch((error: unknown) => {
+      useDevTaskStore.getState().setActionError(`授权失败：${error instanceof Error ? error.message : '未知错误'}`);
+    });
+  };
+
+  const question = pending.find(interaction => interaction.interactionId === activeQuestionId);
+  const questionOptions = question?.prompt.options;
   return (
     <section ref={sectionRef} className="rounded-md border border-err/50 bg-surface2 p-4">
       <h3 className="flex items-center gap-1.5 text-13 font-semibold text-errstrong dark:text-err">
-        <ShieldQuestion size={15} aria-hidden />等待授权（{pending.length}）
+        <ShieldQuestion size={15} aria-hidden />等待处理（{pending.length}）
       </h3>
-      <p className="mt-1 text-xs text-t3">
-        阶段执行请求的工具授权；超时未决将终止本轮执行（阶段转受阻，可重试）。
-      </p>
+      <p className="mt-1 text-xs text-t3">处理后 Agent 会继续执行。超时后可重试当前阶段。</p>
       <ul className="mt-2 flex flex-col gap-2">
-        {pending.map(interaction => (
-          <li key={interaction.interactionId}
-              className="rounded-sm border border-[var(--v2-border-hairline)] bg-sunken2 p-3">
-            <p className="text-13 font-medium text-t1">
-              {interaction.prompt.toolName ?? '工具'} · {interaction.prompt.riskLevel ?? ''}
-            </p>
-            {interaction.prompt.inputSummary && (
-              <pre className="mt-1 max-h-24 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-t3">
-                {String(interaction.prompt.inputSummary)}
-              </pre>
-            )}
-            <div className="mt-2 flex gap-2">
-              {interaction.options.filter(o => o.decision === 'allow').map(option => (
-                <button key={option.optionId} type="button" disabled={busy}
-                        onClick={() => void decide(interaction.interactionId, option.optionId, true)}
-                        className="panel-control min-h-9 flex-1 rounded-sm bg-ok px-3 text-13 font-medium text-white disabled:opacity-40">
-                  允许{option.scope && option.scope !== 'once' ? `（${option.scope}）` : ''}
-                </button>
-              ))}
-              <button type="button" disabled={busy}
-                      onClick={() => void decide(interaction.interactionId, interaction.options[0]?.optionId ?? '', false)}
-                      className="panel-control min-h-9 flex-1 rounded-sm bg-err px-3 text-13 font-medium text-white disabled:opacity-40">
-                拒绝
-              </button>
-            </div>
-          </li>
-        ))}
+        {pending.map(interaction => {
+          const ready = interaction.deliveryGeneration > 0 && interaction.decisionDeadlineAt > 0;
+          return (
+            <li key={interaction.interactionId} className="min-w-0 rounded-sm border border-[var(--v2-border-hairline)] bg-sunken2 p-3">
+              {interaction.interactionType === 'elicitation' ? (
+                <>
+                  <p className="text-13 font-medium text-t1">Agent 提问</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-13 text-t2">{interaction.prompt.question}</p>
+                  <button type="button" disabled={!ready || busy} onClick={() => setActiveQuestionId(interaction.interactionId)}
+                          className="panel-control mt-2 min-h-10 rounded-sm bg-accent2 px-3 text-13 font-medium text-white disabled:opacity-40">
+                    回答提问
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-13 font-medium text-t1">
+                    {interaction.prompt.toolName ?? '工具'} · {interaction.prompt.riskLevel ?? ''}
+                  </p>
+                  {interaction.prompt.reviewCommand != null ? (
+                    <details open className="mt-1">
+                      <summary className="min-h-10 cursor-pointer py-2 text-xs text-t2">完整命令（已隐藏识别到的敏感值）</summary>
+                      <pre tabIndex={0} aria-label="待授权的完整命令"
+                           className="max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-t2">
+                        {interaction.prompt.reviewCommand}
+                      </pre>
+                    </details>
+                  ) : interaction.prompt.inputSummary && (
+                    <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-xs text-t3">
+                      {interaction.prompt.inputSummary}
+                    </pre>
+                  )}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {interaction.options.map(option => (
+                      <button key={option.optionId} type="button" disabled={!ready || busy}
+                              onClick={() => decidePermission(interaction, option)}
+                              className={`panel-control min-h-10 flex-1 rounded-sm px-3 text-13 font-medium text-white disabled:opacity-40 ${option.decision === 'allow' ? 'bg-ok' : 'bg-err'}`}>
+                        {option.decision === 'allow'
+                          ? ({ once: '允许一次', run: '本次执行内允许', session: '本阶段会话内允许' }[option.scope] ?? '允许')
+                          : '拒绝'}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              {!ready && <p className="mt-1 text-xs text-t3" role="status">正在确认请求送达…</p>}
+            </li>
+          );
+        })}
       </ul>
+      {question && (
+        <ElicitationDialog
+          key={question.interactionId}
+          requestId={question.interactionId}
+          interactionId={question.interactionId}
+          question={question.prompt.question ?? ''}
+          options={questionOptions}
+          inputType={questionOptions?.length ? question.prompt.multiSelect ? 'multiselect' : 'select' : 'text'}
+          allowFreeText={!questionOptions?.length}
+          decisionDeadlineAt={question.decisionDeadlineAt || undefined}
+          onCancel={closeQuestion}
+          onSubmit={async (_requestId, response) => {
+            await decide(question, {
+              expectedVersion: question.version,
+              decision: 'answer',
+              response,
+              deliveryGeneration: question.deliveryGeneration,
+            });
+            closeQuestion();
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -614,14 +614,7 @@ public class DevTaskService {
             }
             case COMPLETION -> {
                 if (approve) {
-                    int updated = tasks.casUpdate(task.id(), requireTask(task.id()).version(), null,
-                            Status.COMPLETED.dbValue(), null, null, null, null, null,
-                            Instant.now().toString(), null);
-                    if (updated == 1) {
-                        appendEvent(task.id(), "task_completed", DevTaskEvent.ACTOR_USER, approval.decidedBy(),
-                                Map.of("approvalId", approval.id(),
-                                        "reason", reason == null ? "" : reason));
-                    }
+                    completeTask(task, approval, reason);
                 } else {
                     // 驳回完成 → 验收阶段转 failed，允许继续处理后重新验收
                     if (approval.stageId() != null) {
@@ -640,6 +633,32 @@ public class DevTaskService {
                             "decision", approve ? "accept" : "reject",
                             "reason", reason == null ? "" : reason));
         }
+    }
+
+    private void completeTask(DevTask task, DevTaskApproval approval, String reason) {
+        // 例外审批同样可以完成任务，但未执行或已跳过的验收必须保留真实状态。
+        DevTaskStage acceptance = approval.stageId() == null ? null
+                : stages.findById(approval.stageId()).orElse(null);
+        if (acceptance != null && acceptance.taskId().equals(task.id())
+                && acceptance.stageKey() == StageKey.ACCEPTANCE
+                && acceptance.status() == DevTaskStage.Status.WAITING_APPROVAL) {
+            int stageUpdated = stages.casTransition(acceptance.id(), acceptance.version(),
+                    DevTaskStage.Status.WAITING_APPROVAL.dbValue(), DevTaskStage.Status.PASSED.dbValue(),
+                    null, null, null, null, 0, 0, null);
+            if (stageUpdated != 1) {
+                throw DevTaskException.conflict("DEVTASK_STAGE_VERSION_CONFLICT", "阶段已被并发修改，请刷新后重试");
+            }
+            appendEvent(task.id(), "stage_passed", DevTaskEvent.ACTOR_USER, approval.decidedBy(),
+                    Map.of("stageId", acceptance.id(), "stageKey", acceptance.stageKey().dbValue()));
+        }
+
+        int taskUpdated = tasks.casUpdate(task.id(), task.version(), null,
+                Status.COMPLETED.dbValue(), null, null, null, null, null, Instant.now().toString(), null);
+        if (taskUpdated != 1) {
+            throw DevTaskException.conflict("DEVTASK_VERSION_CONFLICT", "任务已被并发修改，请刷新后重试");
+        }
+        appendEvent(task.id(), "task_completed", DevTaskEvent.ACTOR_USER, approval.decidedBy(),
+                Map.of("approvalId", approval.id(), "reason", reason == null ? "" : reason));
     }
 
     /** 用户发言：只在无活动 Run 时接受，进入统一时间线并作为后续阶段输入。 */

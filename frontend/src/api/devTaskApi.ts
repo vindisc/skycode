@@ -136,9 +136,10 @@ export const devTaskApi = {
 
   decideInteraction: (taskId: string, interactionId: string, input: {
     expectedVersion: number;
-    decision: 'allow' | 'deny';
-    optionId: string;
-    operationHash: string;
+    decision: 'allow' | 'deny' | 'answer';
+    optionId?: string;
+    operationHash?: string;
+    response?: string | string[];
     deliveryGeneration: number;
     scope?: string;
     remember?: boolean;

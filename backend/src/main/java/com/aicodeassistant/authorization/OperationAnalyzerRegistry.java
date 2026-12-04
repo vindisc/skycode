@@ -651,8 +651,20 @@ public final class OperationAnalyzerRegistry {
         };
     }
     private static String redactCommand(String command) {
-        String compact = command.replaceAll("(?i)(token|password|secret|api[_-]?key)=\\S+", "$1=<redacted>");
+        String compact = redactCommandSecrets(command);
         return compact.length() > 240 ? compact.substring(0, 240) + "…" : compact;
+    }
+
+    /** 审批专用全文，诊断日志继续保留短摘要。 */
+    String reviewShellCommand(String command) {
+        return sensitiveDataFilter.filter(redactCommandSecrets(command));
+    }
+
+    private static String redactCommandSecrets(String command) {
+        return command
+                .replaceAll("(?s)-----BEGIN [^-\\r\\n]*PRIVATE KEY-----.*?(?:-----END [^-\\r\\n]*PRIVATE KEY-----|\\z)", "<redacted private key>")
+                .replaceAll("(?i)(Authorization:\\s*Bearer\\s+)[A-Z0-9._~+/-]+=*", "$1<redacted>")
+                .replaceAll("(?i)(token|password|secret|api[_-]?key)=(?:\"(?:\\\\.|[^\"\\\\])*+\"|'[^']*'|[^\\s;|&<>()]+)", "$1=***");
     }
     private static boolean hasUnsafeRelativeSegments(String raw) {
         if (raw == null || raw.isBlank()) return false;

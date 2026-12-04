@@ -102,6 +102,10 @@ export interface DevTaskPendingInteraction {
     reason?: string;
     riskLevel?: string;
     inputSummary?: string;
+    reviewCommand?: string;
+    question?: string;
+    options?: Array<{ value: string; label: string; description?: string }>;
+    multiSelect?: boolean;
     [key: string]: unknown;
   };
   options: Array<{ optionId: string; decision: string; scope: string }>;

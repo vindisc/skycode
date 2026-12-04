@@ -39,6 +39,7 @@ export function DevTaskOverviewPanel({ onOpenApproval, onOpenInteraction }: { on
       : pendingApproval.approvalType === 'repair_limit' ? '确认测试修复方案'
       : pendingApproval.approvalType === 'test_exception' ? '确认测试例外' : '审批阶段产物'
     : detail.status === 'waiting_approval' || focusStage?.status === 'waiting_approval' ? '审批阶段产物'
+    : interactions.some(interaction => interaction.interactionType === 'elicitation') ? '回答 Agent 提问'
     : interactions.length > 0 ? '处理工具授权'
     : focusStage?.status === 'blocked' || focusStage?.status === 'failed' ? '阶段受阻，可重试'
     : null;

@@ -71,6 +71,7 @@ interface DevTaskState {
 /** 模块级刷新代次与去抖句柄（store 重建也保持单调；测试经 resetArtifactsRefreshState 复位）。 */
 let artifactGeneration = 0;
 let artifactDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let interactionGeneration = 0;
 
 /** 时间线补取单飞：同任务并发调用合并，完成后按需补一次（防同游标重复追加）。 */
 let eventsInflight: { taskId: string; promise: Promise<void> } | null = null;
@@ -95,6 +96,7 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   closePanel: () => {
     if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
     artifactGeneration += 1; // 让在途请求全部失效
+    interactionGeneration += 1;
     set({ panelActive: false, currentTaskId: null, detail: null, events: [], latestSeq: 0, openError: null, openErrorStatus: null, approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
   },
 
@@ -119,6 +121,7 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   openTask: async (taskId) => {
     // 打开新任务即让旧任务在途产物响应失效
     artifactGeneration += 1;
+    interactionGeneration += 1;
     if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
     set({ currentTaskId: taskId, detailLoading: true, openError: null, openErrorStatus: null, events: [], latestSeq: 0, approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
     try {
@@ -141,6 +144,7 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   },
   closeTask: () => {
     artifactGeneration += 1;
+    interactionGeneration += 1;
     if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
     set({ currentTaskId: null, detail: null, events: [], latestSeq: 0, openError: null, openErrorStatus: null, approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
   },
@@ -234,14 +238,17 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
 
   pendingInteractions: [],
   loadPendingInteractions: async (taskId) => {
+    if (get().currentTaskId !== taskId) return;
+    const generation = ++interactionGeneration;
     try {
       const pending = await devTaskApi.pendingInteractions(taskId);
-      if (get().currentTaskId === taskId) set({ pendingInteractions: pending });
+      if (generation === interactionGeneration && get().currentTaskId === taskId) set({ pendingInteractions: pending });
     } catch { /* best-effort */ }
   },
-  removeInteraction: (interactionId) => set(state => ({
-    pendingInteractions: state.pendingInteractions.filter(i => i.interactionId !== interactionId),
-  })),
+  removeInteraction: (interactionId) => {
+    interactionGeneration += 1;
+    set(state => ({ pendingInteractions: state.pendingInteractions.filter(i => i.interactionId !== interactionId) }));
+  },
 
   actionError: null,
   setActionError: (message) => set({ actionError: message }),

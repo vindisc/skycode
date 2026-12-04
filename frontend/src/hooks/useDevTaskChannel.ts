@@ -80,8 +80,8 @@ export function useDevTaskChannel(taskId: string | null | undefined): void {
 
 /** 任务维度 ACK：与聊天 ACK 同端点，payload 带 taskId 走任务回退分支。 */
 export function ackDevTaskInteraction(taskId: string, interactionId: string,
-                                      deliveryGeneration: number): void {
-  sendToServer('/app/interaction-received', {
+                                      deliveryGeneration: number): boolean {
+  return sendToServer('/app/interaction-received', {
     taskId,
     interactionId,
     deliveryGeneration,

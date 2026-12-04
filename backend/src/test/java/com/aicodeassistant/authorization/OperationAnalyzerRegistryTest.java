@@ -42,6 +42,19 @@ class OperationAnalyzerRegistryTest {
     @TempDir Path temp;
 
     @Test
+    void shellReviewShowsTrailingOperationsAndMasksRecognizedSecrets() {
+        var registry = registry(safeBash());
+        String command = "printf '%s' '" + "x".repeat(400) + "'\n"
+                + "PASSWORD='quoted secret with spaces' node verify.cjs\n"
+                + "printf 'Authorization: Bearer sample-sensitive-value'";
+
+        assertThat(registry.reviewShellCommand(command))
+                .startsWith("printf '%s' '" + "x".repeat(400))
+                .contains("PASSWORD=*** node verify.cjs", "Authorization: Bearer <redacted>'")
+                .doesNotContain("quoted secret with spaces", "sample-sensitive-value", "…");
+    }
+
+    @Test
     void handoffReadRequiresBuiltinIdentityAndRechecksTheRootBinding() throws Exception {
         var reads=mock(com.aicodeassistant.session.merge.HandoffReadService.class);
         when(reads.authorize(eq("root-session"),any())).thenReturn("op:hash");

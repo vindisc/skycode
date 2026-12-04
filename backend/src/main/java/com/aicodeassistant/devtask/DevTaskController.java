@@ -269,19 +269,16 @@ public class DevTaskController {
                     .body(Map.of("code", resolved.protocolFailure()));
         }
         if (current.status() != InteractionRequest.Status.PENDING) {
-            return current.status() == resolved.requested() ? ResponseEntity.ok(current)
-                    : ResponseEntity.status(HttpStatus.CONFLICT).body(current);
+            return interactionDecisionView(current, resolved.requested());
         }
         try {
             String reasonCode = resolved.requested() == InteractionRequest.Status.ANSWERED
-                    ? "USER_APPROVED" : resolved.requested() == InteractionRequest.Status.DENIED
+                    ? (current.type() == InteractionRequest.Type.PERMISSION ? "USER_APPROVED" : "USER_ANSWERED")
+                    : resolved.requested() == InteractionRequest.Status.DENIED
                     ? "USER_DENIED" : "USER_CANCELLED";
             InteractionRequest decided = interactions.decideRequest(interactionId,
                     body.expectedVersion(), resolved.requested(), resolved.responsePayload(), reasonCode);
-            if (decided.status() != resolved.requested()) {
-                return ResponseEntity.status(HttpStatus.CONFLICT).body(decided);
-            }
-            return ResponseEntity.ok(decided);
+            return interactionDecisionView(decided, resolved.requested());
         } catch (SqliteConfig.DatabaseWriteUnavailableException busy) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Map.of("code", busy.code()));
@@ -290,6 +287,13 @@ public class DevTaskController {
             HttpStatus status = code.startsWith("PERMISSION_") ? HttpStatus.CONFLICT : HttpStatus.BAD_REQUEST;
             return ResponseEntity.status(status).body(Map.of("code", code));
         }
+    }
+
+    private ResponseEntity<Map<String, Object>> interactionDecisionView(InteractionRequest request,
+                                                                        InteractionRequest.Status expected) {
+        return ResponseEntity.status(request.status() == expected ? HttpStatus.OK : HttpStatus.CONFLICT)
+                .body(Map.of("interactionId", request.interactionId(), "status", request.status(),
+                        "version", request.version()));
     }
 
     // ───── 视图（脱敏：latestRunId/latestSessionId/sourceRunId 不出 API） ─────

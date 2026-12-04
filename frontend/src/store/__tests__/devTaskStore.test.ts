@@ -72,6 +72,21 @@ describe('devTaskStore', () => {
     expect(s.latestSeq).toBe(2);
   });
 
+  it('已回答的提问不会被在途响应重新弹出', async () => {
+    const question = { interactionId: 'question', interactionType: 'elicitation' } as never;
+    useDevTaskStore.setState({ currentTaskId: 't1', pendingInteractions: [question] });
+    let resolveOld!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { resolveOld = resolve; }));
+
+    const store = useDevTaskStore.getState();
+    const request = store.loadPendingInteractions('t1');
+    store.removeInteraction('question');
+    resolveOld(jsonResponse([question]));
+    await request;
+
+    expect(useDevTaskStore.getState().pendingInteractions).toEqual([]);
+  });
+
   it('打开失败提示错误且不设置详情', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: { code: 'DEVTASK_NOT_FOUND', message: '任务不存在' } }, 404));
     await useDevTaskStore.getState().openTask('missing');

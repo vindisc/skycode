@@ -257,6 +257,8 @@ class DevTaskServiceTest {
                 .filter(a -> a.type() == Type.COMPLETION && a.pending()).findFirst().orElseThrow();
         service.decideApproval(task.id(), completion.id(), true, "接受例外并完成", null, "reviewer");
         assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.COMPLETED);
+        assertThat(service.requireStage(te.id()).status()).isEqualTo(Status.FAILED);
+        assertThat(service.requireStage(completion.stageId()).status()).isEqualTo(Status.PENDING);
     }
 
     @Test
@@ -300,9 +302,46 @@ class DevTaskServiceTest {
         service.handleStageOutcome(successOutcome(acceptance.id(), 1, null));
         DevTaskApproval completion = service.approvalsOf(task.id()).stream()
                 .filter(a -> a.type() == Type.COMPLETION && a.pending()).findFirst().orElseThrow();
-        service.decideApproval(task.id(), completion.id(), true, null, null, "reviewer");
+        assertThat(service.requireStage(acceptance.id()).status()).isEqualTo(Status.WAITING_APPROVAL);
+        long beforeDecision = service.latestEventSeq(task.id());
+        DevTaskApproval approved = service.decideApproval(task.id(), completion.id(), true, null,
+                completion.version(), "reviewer");
+        assertThat(approved.status()).isEqualTo(DevTaskApproval.Status.APPROVED);
+        assertThat(service.requireStage(acceptance.id()).status()).isEqualTo(Status.PASSED);
         assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.COMPLETED);
         assertThat(service.requireTask(task.id()).completedAt()).isNotNull();
+        assertThat(service.decideApproval(task.id(), completion.id(), true, null, null, "reviewer"))
+                .isEqualTo(approved);
+        assertThat(service.eventsAfter(task.id(), beforeDecision, 10))
+                .extracting(DevTaskEvent::type).containsExactly("approval_decided", "stage_passed", "task_completed");
+    }
+
+    @Test
+    void completionConflictRollsBackApprovalStageAndEvents() {
+        DevTask task = createReadyTask();
+        passAllBeforeTestExecution(task.id());
+        DevTaskStage tests = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(tests.id(), 1, "{\"verdict\":\"pass\"}"));
+        DevTaskStage acceptance = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(acceptance.id(), 1, null));
+        DevTaskApproval completion = service.approvalsOf(task.id()).stream()
+                .filter(a -> a.type() == Type.COMPLETION && a.pending()).findFirst().orElseThrow();
+        long beforeDecision = service.latestEventSeq(task.id());
+        jdbc.execute("""
+                CREATE TRIGGER simulate_completion_cas_conflict BEFORE UPDATE ON dev_tasks
+                WHEN NEW.status = 'completed'
+                BEGIN SELECT RAISE(IGNORE); END
+                """);
+
+        assertThatThrownBy(() -> service.decideApproval(task.id(), completion.id(), true, null,
+                completion.version(), "reviewer"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_VERSION_CONFLICT");
+
+        assertThat(service.approvalsOf(task.id())).contains(completion);
+        assertThat(service.requireStage(acceptance.id()).status()).isEqualTo(Status.WAITING_APPROVAL);
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.WAITING_APPROVAL);
+        assertThat(service.eventsAfter(task.id(), beforeDecision, 10)).isEmpty();
     }
 
     // ───── 跳过 / 发言 / 取消 / 归档 ─────
@@ -427,12 +466,15 @@ class DevTaskServiceTest {
                 service.stagesOf(task.id()).stream()
                         .filter(st -> st.stageKey() == StageKey.TEST_EXECUTION).findFirst().orElseThrow().id(),
                 "回归风险低，本轮不执行", "u", null);
-        service.skipStage(task.id(),
+        DevTaskStage acceptance = service.skipStage(task.id(),
                 service.stagesOf(task.id()).stream()
                         .filter(st -> st.stageKey() == StageKey.ACCEPTANCE).findFirst().orElseThrow().id(),
                 "无测试执行，人工验收无对象", "u", null);
-        assertThat(service.approvalsOf(task.id()))
-                .anySatisfy(a -> assertThat(a.type()).isEqualTo(Type.COMPLETION));
+        DevTaskApproval completion = service.approvalsOf(task.id()).stream()
+                .filter(a -> a.type() == Type.COMPLETION && a.pending()).findFirst().orElseThrow();
+        service.decideApproval(task.id(), completion.id(), true, "确认跳过测试和验收", null, "reviewer");
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.COMPLETED);
+        assertThat(service.requireStage(acceptance.id()).status()).isEqualTo(Status.SKIPPED);
     }
 
     @Test
