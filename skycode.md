@@ -40,6 +40,7 @@ ZhikunCode 是一个自托管的 AI 编程工作台。仓库由多个服务组�
 ### 部署
 
 - 在仓库根目录构建并启动 Docker Compose 服务：`docker compose up -d --build`
+- 服务启动后可运行 `node scripts/test-devtask-api.mjs [服务地址]` 验证开发任务 API。默认连接 `http://127.0.0.1:8080`，只创建并归档本次测试任务，无需调用模型。服务启用 Bearer 鉴权时可传入环境变量 `SKYCODE_TEST_BEARER_TOKEN`。
 - 没有文档化的全仓统一 lint/test 命令；应针对修改的服务运行相应检查。
 
 以上命令依据项目配置或文档整理；执行前可能需要安装依赖或准备运行环境。命令列在此处不代表已经运行，报告验证结果时应说明实际执行的检查及其结果。
