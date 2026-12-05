@@ -1,5 +1,6 @@
 package com.aicodeassistant.devtask;
 
+import com.aicodeassistant.authorization.FrozenToolInputFactory;
 import com.aicodeassistant.config.database.SqliteConfig;
 import com.aicodeassistant.engine.QueryConfig;
 import com.aicodeassistant.engine.QueryEngine;
@@ -14,9 +15,12 @@ import com.aicodeassistant.model.PermissionMode;
 import com.aicodeassistant.model.Usage;
 import com.aicodeassistant.prompt.EffectiveSystemPromptBuilder;
 import com.aicodeassistant.prompt.SystemPromptConfig;
+import com.aicodeassistant.run.RunEvent;
+import com.aicodeassistant.run.RunEventRepository;
 import com.aicodeassistant.run.RunTerminationCoordinator;
 import com.aicodeassistant.session.SessionManager;
 import com.aicodeassistant.tool.Tool;
+import com.aicodeassistant.tool.ToolInput;
 import com.aicodeassistant.tool.ToolRegistry;
 import com.aicodeassistant.tool.ToolUseContext;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,11 +36,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 开发任务执行适配器：隐藏执行会话 → Run → QueryEngine。
@@ -64,8 +71,11 @@ public class DevTaskExecutionService {
     private final DevTaskRunLinkRepository runLinks;
     private final DevTaskWorkspaceService workspaceService;
     private final DevTaskArtifactRepository artifacts;
+    private final DevTaskStageRepository stages;
     private final DevTaskEventRepository events;
     private final RunTerminationCoordinator runTermination;
+    private final RunEventRepository runEvents;
+    private final FrozenToolInputFactory frozenInputs;
     private final ObjectMapper objectMapper;
     private final SqliteConfig sqliteConfig;
     private final java.nio.file.Path dbPath;
@@ -78,6 +88,8 @@ public class DevTaskExecutionService {
                                    DevTaskArtifactRepository artifacts, DevTaskEventRepository events,
                                    RunTerminationCoordinator runTermination, ObjectMapper objectMapper,
                                    SqliteConfig sqliteConfig,
+                                   DevTaskStageRepository stages, RunEventRepository runEvents,
+                                   FrozenToolInputFactory frozenInputs,
                                    com.aicodeassistant.config.database.DatabaseResolver resolver) {
         this.dbPath = resolver.getProjectDbPath(java.nio.file.Path.of(System.getProperty("user.dir")));
         this.sessions = sessions;
@@ -89,8 +101,11 @@ public class DevTaskExecutionService {
         this.runLinks = runLinks;
         this.workspaceService = workspaceService;
         this.artifacts = artifacts;
+        this.stages = stages;
         this.events = events;
         this.runTermination = runTermination;
+        this.runEvents = runEvents;
+        this.frozenInputs = frozenInputs;
         this.objectMapper = objectMapper;
         this.sqliteConfig = sqliteConfig;
     }
@@ -139,6 +154,9 @@ public class DevTaskExecutionService {
                                     String sessionId) {
         Instant startedAt = Instant.now();
         ProgressRecorder recorder = new ProgressRecorder();
+        List<DevTaskTestTrace.PlannedCase> cases = List.of();
+        DevTaskHandler handler = null;
+        QueryLoopState state = null;
         try (var lease = sessions.acquireBackgroundLease(sessionId)) {
             Path workspace = Path.of(task.workspaceRoot());
             List<Tool> tools = toolRegistry.getEnabledTools();
@@ -171,20 +189,24 @@ public class DevTaskExecutionService {
                 }
             }
 
+            cases = approvedTestCases(task, stage);
+            String upstream = upstreamArtifacts(task, stage);
+            if (!cases.isEmpty()) {
+                upstream += "\n\n【已确认的可执行用例】\n" + objectMapper.writeValueAsString(cases);
+            }
             String userMessage = DevTaskStagePrompts.buildRunInput(
                     task, stage.stageKey(), stage.attemptCount(), stage.repairRound(),
-                    workspaceMap, upstreamArtifacts(task, stage), userMessages(task),
+                    workspaceMap, upstream, userMessages(task),
                     latestProgressSummary(task, stage));
 
             ToolUseContext context = ToolUseContext.of(task.workspaceRoot(), sessionId);
-            QueryLoopState state = new QueryLoopState(new ArrayList<>(), context);
+            state = new QueryLoopState(new ArrayList<>(), context);
             Message.UserMessage requestMessage = new Message.UserMessage(
                     java.util.UUID.randomUUID().toString(), Instant.now(),
                     List.of(new ContentBlock.TextBlock(userMessage)), null, null);
             state.addMessage(requestMessage);
 
-            // 首个回调里把真实 Run ID 回填到链接（重启对账按 run_id 精确匹配）
-            DevTaskHandler handler = new DevTaskHandler(recorder);
+            handler = new DevTaskHandler(recorder, cases, frozenInputs);
 
             QueryEngine.QueryResult result = queryEngine.execute(config, state, handler);
             // 真实 Run ID 由 execute 写入 ToolUseContext；回填链接供取消与对账精确匹配
@@ -206,11 +228,12 @@ public class DevTaskExecutionService {
             String structured = extractStructuredResult(resultText);
             recorder.finish(result.turnCount());
             boolean success = result.isSuccess();
+            DevTaskTestTrace trace = testTrace(stage, cases, handler, actualRunId);
             return new StageRunOutcome(stage.id(), stage.attemptCount(), success,
                     success ? StageRunOutcome.ExitKind.MODEL_FINISHED : classifyFailure(result),
                     result.stopReason(), success ? null : result.error(),
                     resultText, structured, recorder.summary(), result.totalUsage().inputTokens()
-                    + result.totalUsage().outputTokens(), 0.0, result.turnCount());
+                    + result.totalUsage().outputTokens(), 0.0, result.turnCount(), trace);
         } catch (Throwable failure) {
             log.error("DevTask stage execution failed: task={} stage={}", task.id(), stage.id(), failure);
             sqliteConfig.executeWrite(dbPath, () -> {
@@ -218,10 +241,11 @@ public class DevTaskExecutionService {
                 return null;
             });
             recorder.finish(-1);
-            return StageRunOutcome.failed(stage.id(), stage.attemptCount(),
+            String runId = state == null ? null : state.getToolUseContext().currentRunId();
+            return new StageRunOutcome(stage.id(), stage.attemptCount(), false,
                     StageRunOutcome.ExitKind.ERROR, null,
                     failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage(),
-                    recorder.summary());
+                    null, null, recorder.summary(), 0, 0.0, 0, testTrace(stage, cases, handler, runId));
         } finally {
             // 阶段 Run 结束即结束执行会话；阶段批准不占用运行中的 Interaction
             sessions.closeSubAgentSession(sessionId);
@@ -240,6 +264,35 @@ public class DevTaskExecutionService {
 
     // ───── 输入组装 ─────
 
+    private List<DevTaskTestTrace.PlannedCase> approvedTestCases(DevTask task, DevTaskStage executionStage)
+            throws com.fasterxml.jackson.core.JsonProcessingException {
+        if (executionStage.stageKey() != DevTaskStage.StageKey.TEST_EXECUTION) return List.of();
+        var planStage = stages.findByTaskAndKey(task.id(), DevTaskStage.StageKey.TEST_PLAN).orElse(null);
+        if (planStage == null || planStage.status() != DevTaskStage.Status.PASSED) return List.of();
+        var artifact = artifacts.findLatestByType(task.id(), DevTaskArtifact.TYPE_TEST_PLAN + "_structured")
+                .orElse(null);
+        if (artifact == null || !planStage.id().equals(artifact.stageId())) return List.of();
+        JsonNode plan = objectMapper.readTree(artifact.content());
+        if (plan == null || plan.path("attempt").asInt(-1) != planStage.attemptCount()) return List.of();
+        return DevTaskTestTrace.parseCases(plan);
+    }
+
+    private DevTaskTestTrace testTrace(DevTaskStage stage, List<DevTaskTestTrace.PlannedCase> cases,
+                                      DevTaskHandler handler, String runId) {
+        if (cases.isEmpty()) return null;
+        List<RunEvent> evidence = List.of();
+        if (runId != null && !runId.isBlank()) {
+            try {
+                evidence = Stream.of("tool_started", "tool_finished", "tool_rejected")
+                        .flatMap(type -> runEvents.getEventsByType(runId, type).stream()).toList();
+            } catch (RuntimeException error) {
+                log.warn("Unable to read recorded test evidence: stage={}", stage.id(), error);
+            }
+        }
+        return DevTaskTestTrace.from(stage.attemptCount(), cases, handler == null ? Map.of() : handler.invocations,
+                evidence, objectMapper);
+    }
+
     private String latestWorkspaceMap(DevTask task) {
         return artifacts.findLatestByType(task.id(), DevTaskArtifact.TYPE_WORKSPACE_MAP)
                 .map(DevTaskArtifact::content).orElse(null);
@@ -248,7 +301,8 @@ public class DevTaskExecutionService {
     /** 上游已确认阶段产物的摘要版本（最多 6 份，排除 _structured 变体控制输入体量）。 */
     private String upstreamArtifacts(DevTask task, DevTaskStage stage) {
         List<String> parts = new ArrayList<>();
-        artifacts.findByTask(task.id()).stream()
+        List<DevTaskArtifact> all = artifacts.findByTask(task.id());
+        all.stream()
                 .filter(a -> a.stageId() != null && !a.stageId().equals(stage.id()))
                 .filter(a -> !a.artifactType().endsWith("_structured"))
                 .filter(a -> a.artifactType().startsWith("requirement_")
@@ -257,6 +311,10 @@ public class DevTaskExecutionService {
                         || a.artifactType().startsWith("test_plan"))
                 .limit(6)
                 .forEach(a -> parts.add("### " + a.title() + "\n" + truncate(a.content(), 4000)));
+        if (stage.stageKey() == DevTaskStage.StageKey.ACCEPTANCE) {
+            String history = DevTaskTestTrace.acceptanceHistory(all, objectMapper);
+            if (!history.isBlank()) parts.add(history);
+        }
         return String.join("\n\n", parts);
     }
 
@@ -380,9 +438,15 @@ public class DevTaskExecutionService {
     /** 把 QueryEngine 事件投影为进度摘要；不承担消息持久化。 */
     private static final class DevTaskHandler implements QueryMessageHandler {
         private final ProgressRecorder recorder;
+        private final Set<String> plannedCommands;
+        private final FrozenToolInputFactory frozenInputs;
+        private final Map<String, DevTaskTestTrace.Invocation> invocations = new LinkedHashMap<>();
 
-        DevTaskHandler(ProgressRecorder recorder) {
+        DevTaskHandler(ProgressRecorder recorder, List<DevTaskTestTrace.PlannedCase> cases,
+                       FrozenToolInputFactory frozenInputs) {
             this.recorder = recorder;
+            this.plannedCommands = cases.stream().map(DevTaskTestTrace.PlannedCase::command).collect(Collectors.toSet());
+            this.frozenInputs = frozenInputs;
         }
 
         @Override
@@ -398,7 +462,18 @@ public class DevTaskExecutionService {
         @Override
         public void onToolUseComplete(String toolUseId, ContentBlock.ToolUseBlock toolUse) {
             if (toolUse.input() != null && toolUse.input().has("command")) {
-                recorder.toolResult("$ " + truncate(toolUse.input().path("command").asText(""), 120));
+                String command = toolUse.input().path("command").asText("");
+                recorder.toolResult("$ " + truncate(command, 120));
+                if ("Bash".equals(toolUse.name()) && plannedCommands.contains(command)) {
+                    String inputHash = null;
+                    try (var frozen = frozenInputs.freeze("Bash", ToolInput.fromJsonNode(toolUse.input()))) {
+                        inputHash = frozen.inputHash();
+                    } catch (RuntimeException ignored) {
+                        // 无法证明原始输入与最后授权的输入一致时，不给该用例通过。
+                    }
+                    invocations.put(toolUseId, new DevTaskTestTrace.Invocation(command, inputHash,
+                            toolUse.input().path("is_background").asBoolean(false)));
+                }
             }
         }
 

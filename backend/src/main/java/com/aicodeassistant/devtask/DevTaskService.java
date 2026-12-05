@@ -345,9 +345,25 @@ public class DevTaskService {
             DevTask task = requireTask(stage.taskId());
             if (task.status().terminal()) return null;
 
+            String structured = outcome.structuredResultJson();
+            if (stage.stageKey() == StageKey.TEST_PLAN && outcome.success()) {
+                try {
+                    structured = testPlanWithAttempt(outcome);
+                } catch (IllegalArgumentException invalidPlan) {
+                    blockedStageRun(task, stage, StageRunOutcome.failed(stage.id(), outcome.attempt(),
+                            StageRunOutcome.ExitKind.ERROR, outcome.stopReason(), invalidPlan.getMessage(),
+                            outcome.progressSummary()));
+                    return null;
+                }
+            }
+            if (stage.stageKey() == StageKey.TEST_EXECUTION && outcome.testTrace() != null) {
+                artifacts.insert(task.id(), stage.id(), DevTaskArtifact.TYPE_TEST_CASE_TRACE,
+                        "用例执行证据（第 " + outcome.attempt() + " 次）",
+                        objectMapper.valueToTree(outcome.testTrace()).toString(), "json", null);
+            }
             boolean success = outcome.success();
             if (success) {
-                persistStageOutput(task, stage, outcome);
+                persistStageOutput(task, stage, outcome, structured);
                 DevTaskStage.Status target = stage.approvalPolicy() == ApprovalPolicy.MANUAL
                         ? DevTaskStage.Status.WAITING_APPROVAL
                         : DevTaskStage.Status.PASSED;
@@ -365,7 +381,7 @@ public class DevTaskService {
     /** 测试执行阶段：按结构化结论判定通过 / 修复轮未满 / 轮数耗尽。 */
     private DevTaskStage.Status resolveTestExecutionTarget(DevTaskStage stage, StageRunOutcome outcome) {
         // 输出契约：verdict 缺失/坏 JSON = 「无法证明通过」= 按 fail 走修复轮（绝不默认放行）
-        String verdict = extractVerdict(outcome.structuredResultJson());
+        String verdict = effectiveVerdict(outcome);
         if ("pass".equalsIgnoreCase(verdict)) {
             return stage.approvalPolicy() == ApprovalPolicy.MANUAL
                     ? DevTaskStage.Status.WAITING_APPROVAL : DevTaskStage.Status.PASSED;
@@ -379,7 +395,8 @@ public class DevTaskService {
 
     private void finishStageRun(DevTask task, DevTaskStage stage, StageRunOutcome outcome,
                                 DevTaskStage.Status target, boolean success) {
-        String summary = firstLine(outcome.resultText());
+        String summary = evidenceOverridesPass(outcome)
+                ? "已确认用例尚未全部取得通过证据" : firstLine(outcome.resultText());
         int updated = stages.casTransition(stage.id(), stage.version(),
                 DevTaskStage.Status.RUNNING.dbValue(), target.dbValue(),
                 null, summary, null, null,
@@ -394,7 +411,7 @@ public class DevTaskService {
                 "attempt", outcome.attempt(),
                 "success", success,
                 "stopReason", outcome.stopReason() == null ? "" : outcome.stopReason(),
-                "verdict", extractVerdict(outcome.structuredResultJson())));
+                "verdict", effectiveVerdict(outcome)));
 
         DevTaskStage after = requireStage(stage.id());
         switch (target) {
@@ -439,7 +456,16 @@ public class DevTaskService {
     /** repair_round 记录失败的测试轮数（结论非显式 pass 时 +1）。 */
     private Integer repairDelta(DevTaskStage stage, StageRunOutcome outcome) {
         return stage.stageKey() == StageKey.TEST_EXECUTION
-                && !"pass".equalsIgnoreCase(extractVerdict(outcome.structuredResultJson())) ? 1 : 0;
+                && !"pass".equalsIgnoreCase(effectiveVerdict(outcome)) ? 1 : 0;
+    }
+
+    private static boolean evidenceOverridesPass(StageRunOutcome outcome) {
+        return outcome.testTrace() != null && !outcome.testTrace().allPassed()
+                && "pass".equalsIgnoreCase(extractVerdict(outcome.structuredResultJson()));
+    }
+
+    private static String effectiveVerdict(StageRunOutcome outcome) {
+        return evidenceOverridesPass(outcome) ? "fail" : extractVerdict(outcome.structuredResultJson());
     }
 
     private void createStageApproval(DevTask task, DevTaskStage stage, StageRunOutcome outcome) {
@@ -808,7 +834,7 @@ public class DevTaskService {
 
     // ───── 内部工具 ─────
 
-    private void persistStageOutput(DevTask task, DevTaskStage stage, StageRunOutcome outcome) {
+    private void persistStageOutput(DevTask task, DevTaskStage stage, StageRunOutcome outcome, String structured) {
         String artifactType = switch (stage.stageKey()) {
             case REQUIREMENT -> DevTaskArtifact.TYPE_REQUIREMENT_SUMMARY;
             case DESIGN -> DevTaskArtifact.TYPE_DESIGN;
@@ -817,17 +843,49 @@ public class DevTaskService {
             case TEST_EXECUTION -> DevTaskArtifact.TYPE_TEST_EVIDENCE;
             case ACCEPTANCE -> DevTaskArtifact.TYPE_ACCEPTANCE_SUMMARY;
         };
+        String resultText = outcome.resultText() == null ? "" : outcome.resultText();
+        if (evidenceOverridesPass(outcome)) {
+            resultText = "**系统判定：已确认用例尚未全部取得通过证据。请查看本次用例执行证据。**\n\n" + resultText;
+        }
         artifacts.insert(task.id(), stage.id(), artifactType,
                 stageTitle(stage) + "（第 " + outcome.attempt() + " 次）",
-                outcome.resultText() == null ? "" : outcome.resultText(), "markdown", null);
-        if (outcome.structuredResultJson() != null) {
+                resultText, "markdown", null);
+        if (structured != null && evidenceOverridesPass(outcome)) {
+            ObjectNode resolved = objectMapper.valueToTree(Map.of("verdict", "fail", "reportedVerdict", "pass",
+                    "summary", "已确认用例尚未全部取得通过证据"));
+            try {
+                var reported = objectMapper.readTree(structured);
+                if (reported instanceof ObjectNode object) {
+                    object.setAll(resolved);
+                    resolved = object;
+                }
+            } catch (JacksonException ignored) {
+                // 仍保留系统可确认的结构化结论。
+            }
+            structured = resolved.toString();
+        }
+        if (structured != null) {
             artifacts.insert(task.id(), stage.id(), artifactType + "_structured",
                     stageTitle(stage) + " 结构化结论（第 " + outcome.attempt() + " 次）",
-                    outcome.structuredResultJson(), "json", null);
+                    structured, "json", null);
         }
         if (outcome.progressSummary() != null && !outcome.progressSummary().isBlank()) {
             artifacts.insert(task.id(), stage.id(), DevTaskArtifact.TYPE_PROGRESS_SUMMARY,
                     "第 " + outcome.attempt() + " 次尝试进度摘要", outcome.progressSummary(), "markdown", null);
+        }
+    }
+
+    private String testPlanWithAttempt(StageRunOutcome outcome) {
+        String structured = outcome.structuredResultJson();
+        if (structured == null) return null;
+        try {
+            if (objectMapper.readTree(structured) instanceof ObjectNode plan) {
+                DevTaskTestTrace.parseCases(plan);
+                return plan.put("attempt", outcome.attempt()).toString();
+            }
+            return structured;
+        } catch (JacksonException malformed) {
+            throw new IllegalArgumentException("测试方案结构化用例无法读取", malformed);
         }
     }
 

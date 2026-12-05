@@ -262,6 +262,64 @@ class DevTaskServiceTest {
     }
 
     @Test
+    void observedCaseEvidenceOverridesModelPassAndPersistsRetryHistory() throws Exception {
+        DevTask task = createReadyTask();
+        passAllBeforeTestExecution(task.id());
+        DevTaskStage stage = service.startStage(task.id(), "u");
+        String reportedPass = "{\"stage\":\"test_execution\",\"verdict\":\"pass\"}";
+        var failed = new DevTaskTestTrace(1, 1, List.of(new DevTaskTestTrace.CaseEvidence(
+                "TC-1", "登录支持重试", "npm test", 0, "failed", 1, "退出码不符合预期")));
+        service.handleStageOutcome(new StageRunOutcome(stage.id(), 1, true,
+                StageRunOutcome.ExitKind.MODEL_FINISHED, "end_turn", null, "模型称通过",
+                reportedPass, "进度", 0, 0, 1, failed));
+        assertThat(service.requireStage(stage.id()).status()).isEqualTo(Status.FAILED);
+        assertThat(service.requireStage(stage.id()).repairRound()).isEqualTo(1);
+        var artifacts = new DevTaskArtifactRepository(jdbc);
+        var structured = artifacts.findLatestByType(task.id(), "test_evidence_structured").orElseThrow();
+        assertThat(new ObjectMapper().readTree(structured.content()).path("verdict").asText()).isEqualTo("fail");
+
+        service.retryStage(task.id(), stage.id(), "u");
+        var passed = new DevTaskTestTrace(1, 2, List.of(new DevTaskTestTrace.CaseEvidence(
+                "TC-1", "登录支持重试", "npm test", 0, "passed", 0, "实际退出码符合预期")));
+        service.handleStageOutcome(new StageRunOutcome(stage.id(), 2, true,
+                StageRunOutcome.ExitKind.MODEL_FINISHED, "end_turn", null, "测试通过",
+                reportedPass, "进度", 0, 0, 1, passed));
+        assertThat(service.requireStage(stage.id()).status()).isEqualTo(Status.PASSED);
+        assertThat(service.requireStage(stage.id()).repairRound()).isEqualTo(1);
+        var traces = artifacts.findByTask(task.id()).stream()
+                .filter(item -> DevTaskArtifact.TYPE_TEST_CASE_TRACE.equals(item.artifactType())).toList();
+        assertThat(traces).hasSize(2);
+        var mapper = new ObjectMapper();
+        assertThat(mapper.readTree(traces.get(0).content()).path("attempt").asInt()).isEqualTo(2);
+        assertThat(mapper.readTree(traces.get(1).content()).path("cases").get(0).path("id").asText())
+                .isEqualTo("TC-1");
+    }
+
+    @Test
+    void structuredPlanPersistsServerSideAttemptAndInvalidCasesAreBlocked() throws Exception {
+        DevTask task = createReadyTask();
+        passThroughRequirement(task.id());
+        passThroughDesign(task.id());
+        passThroughImplementation(task.id());
+        DevTaskStage plan = service.startStage(task.id(), "u");
+        service.handleStageOutcome(successOutcome(plan.id(), 1, "{\"testCases\":\"任意文本\"}"));
+        assertThat(service.requireStage(plan.id()).status()).isEqualTo(Status.BLOCKED);
+
+        service.retryStage(task.id(), plan.id(), "u");
+        service.handleStageOutcome(successOutcome(plan.id(), 2, """
+                {"stage":"test_plan","attempt":44,"testCases":[
+                  {"id":"TC-1","rule":"登录支持重试","command":"npm test","expectedExitCode":0}
+                ]}
+                """));
+        assertThat(service.requireStage(plan.id()).status()).isEqualTo(Status.WAITING_APPROVAL);
+        var artifact = new DevTaskArtifactRepository(jdbc)
+                .findLatestByType(task.id(), "test_plan_structured").orElseThrow();
+        var stored = new ObjectMapper().readTree(artifact.content());
+        assertThat(stored.path("attempt").asInt()).isEqualTo(2);
+        assertThat(DevTaskTestTrace.parseCases(stored)).hasSize(1);
+    }
+
+    @Test
     void repairLimitRejectGrantsOneMoreRound() {
         DevTask task = createReadyTask();
         passAllBeforeTestExecution(task.id());

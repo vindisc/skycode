@@ -17,6 +17,7 @@ const ARTIFACT_TYPE_SHORT: Record<string, string> = {
   change_summary: '变更',
   test_plan: '测试方案',
   test_evidence: '测试证据',
+  test_case_trace: '用例执行记录',
   acceptance_summary: '验收',
   progress_summary: '进度',
 };
@@ -126,7 +127,10 @@ export function DevTaskArtifactNavigator({ stages, focusStageId, onFocusArtifact
                         <FileText size={11} className="shrink-0 text-t3" aria-hidden />
                         <span className="min-w-0 flex-1 truncate" title={artifact.title}>
                           <span className="block truncate">{artifact.title}</span>
-                          <span className="text-[11px] text-t3">{ARTIFACT_TYPE_SHORT[artifact.artifactType] ?? '交付物'} v{artifact.version}</span>
+                          <span className="text-[11px] text-t3">
+                            {ARTIFACT_TYPE_SHORT[artifact.artifactType] ?? '交付物'}
+                            {artifact.artifactType !== 'test_case_trace' && ` v${artifact.version}`}
+                          </span>
                         </span>
                         {!items.slice(0, index).some(item => item.artifactType === artifact.artifactType) && (
                           <span className="shrink-0 rounded-full bg-oksoft px-1 py-px text-[10px] text-ok">新</span>

@@ -16,7 +16,15 @@ public record StageRunOutcome(
         String progressSummary,
         int totalTokens,
         double totalCostUsd,
-        int turnCount) {
+        int turnCount,
+        DevTaskTestTrace testTrace) {
+
+    public StageRunOutcome(String stageId, int attempt, boolean success, ExitKind exitKind,
+                           String stopReason, String error, String resultText, String structuredResultJson,
+                           String progressSummary, int totalTokens, double totalCostUsd, int turnCount) {
+        this(stageId, attempt, success, exitKind, stopReason, error, resultText, structuredResultJson,
+                progressSummary, totalTokens, totalCostUsd, turnCount, null);
+    }
 
     /** 归一化的退出类别（不等于 Run 状态枚举，避免把执行域语义漏进任务域）。 */
     public enum ExitKind {

@@ -30,6 +30,7 @@ import { DevTaskOverviewPanel } from './DevTaskOverviewPanel';
 import { DevTaskArtifactNavigator } from './DevTaskArtifactNavigator';
 import { DevTaskWorkflowMap } from './DevTaskWorkflowMap';
 import { DevTaskGateDecisionCard } from './DevTaskGateDecisionCard';
+import { DevTaskTestCaseTrace } from './DevTaskTestCaseTrace';
 import { GATES } from './workflowModel';
 import type { ArtifactFocus, SelectedNode } from './DevTaskWorkbench';
 import { ElicitationDialog } from '../dialog/ElicitationDialog';
@@ -477,14 +478,14 @@ function ArtifactGroup({ type, artifacts, focusArtifactId, focusNonce }: {
       <div className="flex items-center gap-2 px-3 py-2 text-13">
         <FileText size={13} className="shrink-0 text-t3" aria-hidden />
         <span className="font-medium text-t1">{artifactTypeLabel(type)}</span>
-        <span className="text-xs text-t3">{artifacts.length} 个版本</span>
+        <span className="text-xs text-t3">{artifacts.length}{type === 'test_case_trace' ? ' 次记录' : ' 个版本'}</span>
       </div>
       <ul className="flex flex-col">
         {artifacts.map((artifact, index) => (
           <li key={artifact.id} id={`devtask-artifact-${artifact.id}`}
               className="border-t border-[var(--v2-border-hairline)]">
-            <button type="button" onClick={() => toggle(artifact.id)}
-                    className="panel-control flex w-full items-center gap-2 px-3 py-2 text-left text-13">
+            <button type="button" onClick={() => toggle(artifact.id)} aria-expanded={expandedIds.has(artifact.id)}
+                    className="panel-control flex min-h-10 w-full items-center gap-2 px-3 py-2 text-left text-13">
               {expandedIds.has(artifact.id)
                 ? <ChevronDown size={13} className="shrink-0 text-t3" aria-hidden />
                 : <ChevronRight size={13} className="shrink-0 text-t3" aria-hidden />}
@@ -492,12 +493,12 @@ function ArtifactGroup({ type, artifacts, focusArtifactId, focusNonce }: {
               {index === 0 && (
                 <span className="shrink-0 rounded-full bg-oksoft px-1.5 py-0.5 text-[11px] text-ok">最新</span>
               )}
-              <span className="shrink-0 text-xs text-t3">v{artifact.version}</span>
+              {type !== 'test_case_trace' && <span className="shrink-0 text-xs text-t3">v{artifact.version}</span>}
               <span className="shrink-0 text-xs text-t3">{new Date(artifact.createdAt).toLocaleString()}</span>
             </button>
             {expandedIds.has(artifact.id) && artifact.content && (
               <div className="min-w-0 overflow-hidden px-3 pb-3 text-xs leading-relaxed text-t2">
-                <ArtifactContent value={artifact.content} type={artifact.contentType} />
+                <ArtifactContent artifact={artifact} />
               </div>
             )}
           </li>
@@ -825,17 +826,17 @@ function SecondaryTabs({ activeTab, onTabChange }: {
           <ul className="flex flex-col gap-1">
             {artifacts.map(artifact => (
               <li key={artifact.id}>
-                <button type="button"
+                <button type="button" aria-expanded={openArtifact === artifact.id}
                         onClick={() => setOpenArtifact(openArtifact === artifact.id ? null : artifact.id)}
-                        className="panel-control flex w-full items-center gap-2 rounded-sm px-2 py-2 text-left text-13">
+                        className="panel-control flex min-h-10 w-full items-center gap-2 rounded-sm px-2 py-2 text-left text-13">
                   <FileText size={13} className="shrink-0 text-t3" aria-hidden />
                   <span className="min-w-0 flex-1 truncate text-t2">{artifact.title}</span>
-                  <span className="shrink-0 text-xs text-t3">v{artifact.version}</span>
+                  {artifact.artifactType !== 'test_case_trace' && <span className="shrink-0 text-xs text-t3">v{artifact.version}</span>}
                   <ChevronRight size={13} className={`shrink-0 text-t3 transition-transform ${openArtifact === artifact.id ? 'rotate-90' : ''}`} aria-hidden />
                 </button>
                 {openArtifact === artifact.id && artifact.content && (
                   <div className="min-w-0 overflow-hidden px-3 pb-3 text-xs leading-relaxed text-t2">
-                    <ArtifactContent value={artifact.content} type={artifact.contentType} />
+                    <ArtifactContent artifact={artifact} />
                   </div>
                 )}
               </li>
@@ -847,7 +848,10 @@ function SecondaryTabs({ activeTab, onTabChange }: {
   );
 }
 
-function ArtifactContent({ value, type }: { value: string; type: string }) {
+function ArtifactContent({ artifact }: { artifact: DevTaskArtifactView }) {
+  const { contentType: type, artifactType } = artifact;
+  let value = artifact.content ?? '';
+  if (artifactType === 'test_case_trace') return <DevTaskTestCaseTrace value={value} />;
   if (type === 'markdown' || type === 'text/markdown') {
     return (
       <article className="prose prose-sm dark:prose-invert min-w-0 max-w-none [overflow-wrap:anywhere] [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_img]:max-w-full">

@@ -25,6 +25,7 @@ public record DevTaskArtifact(
     public static final String TYPE_CHANGE_SUMMARY = "change_summary";
     public static final String TYPE_TEST_PLAN = "test_plan";
     public static final String TYPE_TEST_EVIDENCE = "test_evidence";
+    public static final String TYPE_TEST_CASE_TRACE = "test_case_trace";
     public static final String TYPE_ACCEPTANCE_SUMMARY = "acceptance_summary";
     public static final String TYPE_PROGRESS_SUMMARY = "progress_summary";
 }

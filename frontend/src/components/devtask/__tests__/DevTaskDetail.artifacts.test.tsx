@@ -21,7 +21,7 @@ function Harness() {
 }
 
 import { useDevTaskStore } from '../../../store/devTaskStore';
-import type { DevTaskDetail as DevTaskDetailType, DevTaskStageView } from '../../../types/devtask';
+import type { DevTaskArtifactView, DevTaskDetail as DevTaskDetailType, DevTaskStageView } from '../../../types/devtask';
 
 vi.mock('../../../api/devTaskApi', () => ({
   devTaskApi: {
@@ -61,6 +61,14 @@ const detail: DevTaskDetailType = {
     stage('st-accept', 'acceptance', 'pending'),
   ],
 };
+
+function traceArtifact(attempt: number, content: string): DevTaskArtifactView {
+  return {
+    id: `trace-${attempt}`, stageId: 'st-test-exec', artifactType: 'test_case_trace', contentType: 'json',
+    title: `测试记录 · 尝试 ${attempt}`, version: 1, content,
+    createdAt: `2026-11-29T00:0${attempt}:00Z`,
+  };
+}
 
 beforeEach(() => {
   useDevTaskStore.setState({
@@ -129,6 +137,56 @@ describe('DevTaskDetail 产物区', () => {
     expect(screen.queryByRole('button', { name: /开始：/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '查看审批' })).toBeInTheDocument();
     expect(screen.getByText('请审阅技术方案')).toBeInTheDocument();
+  });
+
+  it('展示关联业务规则的用例、退出码和不同执行状态，可展开历史尝试', () => {
+    const rule = '提交过期版本不能改动标题';
+    const caseData = {
+      id: 'TC-1', rule, command: 'node scripts/check.mjs', expectedExitCode: 0,
+    };
+    const latest = traceArtifact(2, JSON.stringify({ schemaVersion: 1, attempt: 2, cases: [
+      { ...caseData, status: 'passed', exitCode: 0, detail: '复测通过 <img src=x>' },
+      { id: 'TC-2', rule: '获准后执行', status: 'blocked', exitCode: null, detail: '未获授权' },
+      { id: 'TC-3', rule: '补测归档', status: 'not_run' },
+    ] }));
+    const previous = traceArtifact(1, JSON.stringify({ schemaVersion: 1, attempt: 1, cases: [
+      { ...caseData, status: 'failed', exitCode: 1, detail: '修改前断言失败' },
+    ] }));
+    useDevTaskStore.setState({ artifacts: [latest, previous] });
+    render(<Harness />);
+    fireEvent.click(within(screen.getByLabelText('流程步骤')).getByRole('button', { name: /测试执行/ }));
+
+    const currentCases = within(screen.getByRole('list', { name: '测试用例执行记录' }));
+    const currentCase = within(currentCases.getAllByRole('listitem')[0]);
+    expect(currentCase.getByText('TC-1')).toBeInTheDocument();
+    expect(currentCase.getByText(rule)).toBeInTheDocument();
+    expect(currentCase.getByText('通过')).toBeInTheDocument();
+    expect(currentCase.getByText('node scripts/check.mjs')).toBeInTheDocument();
+    expect(currentCase.getByText('预期退出码').nextElementSibling).toHaveTextContent('0');
+    expect(currentCase.getByText('实际退出码').nextElementSibling).toHaveTextContent('0');
+    expect(currentCase.getByText('复测通过 <img src=x>')).toBeInTheDocument();
+    expect(currentCase.queryByRole('img')).not.toBeInTheDocument();
+    expect(currentCases.getByText('受阻')).toBeInTheDocument();
+    expect(currentCases.getByText('未执行')).toBeInTheDocument();
+    expect(screen.queryByText('修改前断言失败')).not.toBeInTheDocument();
+
+    fireEvent.click(document.getElementById('devtask-artifact-trace-1')!.querySelector('button')!);
+    const previousCases = within(screen.getAllByRole('list', { name: '测试用例执行记录' })[1]);
+    expect(previousCases.getByText(rule)).toBeInTheDocument();
+    expect(previousCases.getByText('失败')).toBeInTheDocument();
+    expect(previousCases.getByText('实际退出码').nextElementSibling).toHaveTextContent('1');
+    expect(previousCases.getByText('修改前断言失败')).toBeInTheDocument();
+  });
+
+  it('资料历史可打开旧格式用例记录并查看原文', () => {
+    const raw = '{"schemaVersion":0,"旧格式":"<script>示例</script>"}';
+    useDevTaskStore.setState({ artifacts: [traceArtifact(1, raw)] });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: /资料历史/ }));
+    fireEvent.click(screen.getByRole('button', { name: /测试记录 · 尝试 1/ }));
+
+    expect(screen.getByText('这份记录无法按用例显示，原始记录如下。')).toBeInTheDocument();
+    expect(screen.getByText(raw)).toBeInTheDocument();
   });
 
   it('阶段已通过但无产物显示诊断空态（不是静默 0 条）', async () => {

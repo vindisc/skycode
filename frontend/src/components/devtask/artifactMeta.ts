@@ -8,6 +8,7 @@ export const ARTIFACT_TYPE_LABELS: Record<string, string> = {
   change_summary: '变更摘要',
   test_plan: '测试方案',
   test_evidence: '测试证据',
+  test_case_trace: '用例执行记录',
   acceptance_summary: '验收汇总',
   progress_summary: '进度摘要',
 };
