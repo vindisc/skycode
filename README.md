@@ -1156,6 +1156,16 @@ npm run test:theme-regression
 
 该测试无需启动后端或前端开发服务器，失败截图写入系统临时目录。
 
+开发任务的真实浏览器回归覆盖授权拒绝、授权超时和失败后复测。启动本机 SkyCode Docker 服务并配置可调用的默认模型后，在前端目录运行：
+
+```bash
+SKYCODE_LIVE_E2E_URL=http://127.0.0.1:8080 \
+SKYCODE_LIVE_WORKSPACE_HOST=/path/to/projects \
+npx playwright test e2e/devtask-live-authorization.spec.ts e2e/devtask-live-retry.spec.ts --project=chromium
+```
+
+主机工作区应与 Docker 挂载对应，容器路径默认是 `/app/workspace`，可通过 `SKYCODE_LIVE_WORKSPACE_CONTAINER` 覆盖。用例创建独立夹具和任务供复查，真实超时分支需要等待约五分钟。缺少显式配置时，这些用例在常规 Playwright 回归中跳过。
+
 <details>
 <summary>📋 历史测试模块摘录（原报告共 36 个模块，保留原编号，点击展开）</summary>
 

@@ -98,6 +98,33 @@ describe('pickFocusStage 焦点优先级', () => {
 });
 
 describe('DevTaskDetail 产物区', () => {
+  it('授权超时展示中文原因，重试时将旧原因标为上次执行', () => {
+    const blocked: DevTaskStageView = {
+      ...stage('st-req', 'requirement', 'blocked'), resultSummary: 'decision_deadline_exceeded',
+    };
+    const expired: DevTaskDetailType = {
+      ...detail, status: 'blocked', currentStageKey: 'requirement',
+      stages: [blocked, ...detail.stages.slice(1).map(candidate => ({ ...candidate, status: 'pending' as const }))],
+    };
+    useDevTaskStore.setState({
+      detail: expired, events: [{
+        id: 1, seq: 1, type: 'stage_blocked', actorType: 'system', actorId: null,
+        payload: { reason: 'decision_deadline_exceeded' }, createdAt: detail.createdAt,
+      }],
+    });
+    render(<Harness />);
+    expect(screen.getAllByText('等待工具授权超时')).toHaveLength(2);
+    expect(screen.queryByText(/decision_deadline_exceeded/)).not.toBeInTheDocument();
+
+    act(() => useDevTaskStore.setState({
+      detail: { ...expired, status: 'in_progress', stages: [
+        { ...blocked, status: 'running', attemptCount: 2 }, ...expired.stages.slice(1),
+      ] },
+    }));
+    expect(screen.getByText('上次执行 ·').parentElement).toHaveTextContent('等待工具授权超时');
+    expect(screen.getByText(/正在进行：需求分析/)).toBeVisible();
+  });
+
   it('当前轮次的审批材料同步完成前，旧方案不能解锁审批', () => {
     const artifact: DevTaskArtifactView = {
       id: 'old-design', stageId: 'st-design', artifactType: 'design',

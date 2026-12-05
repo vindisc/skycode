@@ -48,6 +48,10 @@ const STAGE_STATUS_BADGE: Record<string, string> = {
   skipped: 'bg-sunken2 text-t3',
 };
 
+function readableStageReason(reason: string) {
+  return reason === 'decision_deadline_exceeded' ? '等待工具授权超时' : reason;
+}
+
 export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFocusArtifact }: {
   selectedNode: SelectedNode | null;
   onSelectNode: (node: SelectedNode) => void;
@@ -380,7 +384,10 @@ function StageWorkspace({ stage, busy, focusArtifactId, focusNonce, onSkip, onRe
       </div>
 
       {stage.resultSummary && (
-        <p className="mt-2 whitespace-pre-wrap text-13 text-t2">{stage.resultSummary}</p>
+        <p className="mt-2 whitespace-pre-wrap text-13 text-t2">
+          {stage.status === 'running' && <span className="text-t3">上次执行 · </span>}
+          {readableStageReason(stage.resultSummary)}
+        </p>
       )}
       {stage.skipReason && (
         <p className="mt-2 text-13 text-t3">跳过理由：{stage.skipReason}</p>
@@ -974,13 +981,12 @@ function TimelineRow({ event }: { event: DevTaskEventView }) {
           <p className="mt-0.5 whitespace-pre-wrap text-13 text-t2">{event.payload.content}</p>
         )}
         {typeof event.payload.reason === 'string' && event.payload.reason && (
-          <p className="mt-0.5 text-xs text-t3">理由：{event.payload.reason}</p>
+          event.type === 'stage_blocked'
+            ? <p className="mt-0.5 text-xs text-errstrong dark:text-err">{readableStageReason(event.payload.reason)}</p>
+            : <p className="mt-0.5 text-xs text-t3">理由：{event.payload.reason}</p>
         )}
         {typeof event.payload.note === 'string' && event.payload.note && (
           <p className="mt-0.5 text-xs text-t3">{event.payload.note}</p>
-        )}
-        {event.type === 'stage_blocked' && typeof event.payload.reason === 'string' && (
-          <p className="mt-0.5 text-xs text-errstrong dark:text-err">{event.payload.reason}</p>
         )}
       </div>
     </li>
