@@ -1,7 +1,7 @@
 /**
  * 任务中心：列表 + 新建（两种创建路径——从工作区目录创建 / 先建任务后关联）。
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, RefreshCw } from 'lucide-react';
 import { devTaskApi } from '../../api/devTaskApi';
 import { useDevTaskStore } from '../../store/devTaskStore';
@@ -28,6 +28,7 @@ export function DevTaskTaskList() {
   const listTasks = useDevTaskStore(s => s.listTasks);
   const openTask = useDevTaskStore(s => s.openTask);
   const [creating, setCreating] = useState(false);
+  const closeCreation = useCallback(() => setCreating(false), []);
 
   useEffect(() => { void listTasks(); }, [listTasks]);
 
@@ -94,7 +95,7 @@ export function DevTaskTaskList() {
         )}
       </div>
 
-      {creating && <NewTaskDialog onClose={() => setCreating(false)} />}
+      {creating && <NewTaskDialog onClose={closeCreation} />}
     </div>
   );
 }
@@ -109,9 +110,41 @@ function NewTaskDialog({ onClose }: { onClose: () => void }) {
   const [permissionMode, setPermissionMode] = useState<'DEFAULT' | 'AUTO_APPROVE'>('DEFAULT');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    const previousFocus = document.activeElement;
+    titleInputRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!submittingRef.current) onClose();
+      } else if (event.key === 'Tab') {
+        const controls = dialogRef.current?.querySelectorAll<HTMLElement>(
+          'input:not([disabled]):not([type="radio"]), textarea:not([disabled]), input[type="radio"]:checked, button:not([disabled])');
+        const first = controls?.[0];
+        const last = controls?.[controls.length - 1];
+        if (!first || !last) return;
+        const active = document.activeElement;
+        if (!dialogRef.current?.contains(active) || active === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (previousFocus instanceof HTMLElement) previousFocus.focus();
+    };
+  }, [onClose]);
 
   const submit = async () => {
+    if (submittingRef.current) return;
     if (!title.trim()) { setError('请填写任务标题'); return; }
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -127,14 +160,16 @@ function NewTaskDialog({ onClose }: { onClose: () => void }) {
       await openTask(created.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : '创建失败');
+    } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay2 p-4"
+    <div ref={dialogRef} className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-overlay2 p-3 sm:items-center sm:p-4"
          role="dialog" aria-modal="true" aria-label="新建开发任务">
-      <div className="w-full max-w-lg rounded-panel border border-[var(--v2-border-hairline)] bg-surfacev2 p-6 shadow-e3">
+      <div className="my-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-lg overflow-y-auto rounded-panel border border-[var(--v2-border-hairline)] bg-surfacev2 p-4 shadow-e3 sm:p-6">
         <h3 className="text-xl font-semibold text-t1">新建开发任务</h3>
 
         <label className="mt-4 block text-13 text-t2">
@@ -142,9 +177,9 @@ function NewTaskDialog({ onClose }: { onClose: () => void }) {
           <input
             value={title}
             onChange={e => setTitle(e.target.value)}
+            ref={titleInputRef}
             className="mt-1 w-full rounded-sm border border-[var(--v2-border-outline)] bg-sunken2 px-3 py-2 text-15 text-t1 outline-none focus:border-accent2"
             placeholder="例：修复登录 60 秒超时问题"
-            autoFocus
           />
         </label>
 
@@ -208,8 +243,8 @@ function NewTaskDialog({ onClose }: { onClose: () => void }) {
 
         {error && <p className="mt-3 text-13 text-errstrong dark:text-err">{error}</p>}
 
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="panel-control min-h-11 rounded-sm px-4 text-13 text-t2">
+        <div className="sticky bottom-0 -mx-4 mt-5 flex justify-end gap-2 border-t border-[var(--v2-border-hairline)] bg-surfacev2 px-4 pt-3 sm:-mx-6 sm:px-6">
+          <button type="button" onClick={onClose} disabled={submitting} className="panel-control min-h-11 rounded-sm px-4 text-13 text-t2 disabled:opacity-40">
             取消
           </button>
           <button

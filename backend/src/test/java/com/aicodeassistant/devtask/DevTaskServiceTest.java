@@ -169,7 +169,7 @@ class DevTaskServiceTest {
     }
 
     @Test
-    void designStageWaitsApprovalAndApproveAdvances() {
+    void designStageWaitsApprovalAndApproveAdvances() throws Exception {
         DevTask task = createReadyTask();
         passThroughRequirement(task.id());
 
@@ -182,6 +182,7 @@ class DevTaskServiceTest {
 
         DevTaskApproval approval = service.approvalsOf(task.id()).stream()
                 .filter(a -> a.type() == Type.STAGE_RESULT).findFirst().orElseThrow();
+        assertReviewArtifact(approval, DevTaskArtifact.TYPE_DESIGN, 1);
         service.decideApproval(task.id(), approval.id(), true, "方案OK", null, "reviewer");
         assertThat(service.requireStage(design.id()).status()).isEqualTo(Status.PASSED);
         assertThat(service.requireTask(task.id()).currentStageKey()).isEqualTo("implementation");
@@ -217,7 +218,7 @@ class DevTaskServiceTest {
     // ───── 测试修复循环（跨 Run 计数） ─────
 
     @Test
-    void testExecutionRepairLoopCountsAcrossRunsAndEscalatesToHuman() {
+    void testExecutionRepairLoopCountsAcrossRunsAndEscalatesToHuman() throws Exception {
         DevTask task = createReadyTask();
         passThroughRequirement(task.id());
         passThroughDesign(task.id());
@@ -252,9 +253,11 @@ class DevTaskServiceTest {
         // 人工确认接受遗留失败 → TEST_EXCEPTION + COMPLETION 审批 → 任务完成
         DevTaskApproval repair = service.approvalsOf(task.id()).stream()
                 .filter(a -> a.type() == Type.REPAIR_LIMIT).findFirst().orElseThrow();
+        assertReviewArtifact(repair, DevTaskArtifact.TYPE_TEST_EVIDENCE, 3);
         service.decideApproval(task.id(), repair.id(), true, "遗留失败与本次改动无关", null, "reviewer");
         DevTaskApproval completion = service.approvalsOf(task.id()).stream()
                 .filter(a -> a.type() == Type.COMPLETION && a.pending()).findFirst().orElseThrow();
+        assertThat(new ObjectMapper().readTree(completion.payloadJson()).has("reviewArtifactId")).isFalse();
         service.decideApproval(task.id(), completion.id(), true, "接受例外并完成", null, "reviewer");
         assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.COMPLETED);
         assertThat(service.requireStage(te.id()).status()).isEqualTo(Status.FAILED);
@@ -343,7 +346,7 @@ class DevTaskServiceTest {
     }
 
     @Test
-    void passingTestsCompleteThroughAcceptanceApproval() {
+    void passingTestsCompleteThroughAcceptanceApproval() throws Exception {
         DevTask task = createReadyTask();
         passAllBeforeTestExecution(task.id());
         String passJson = "{\"stage\":\"test_execution\",\"verdict\":\"pass\",\"summary\":\"全部通过\"}";
@@ -360,6 +363,7 @@ class DevTaskServiceTest {
         service.handleStageOutcome(successOutcome(acceptance.id(), 1, null));
         DevTaskApproval completion = service.approvalsOf(task.id()).stream()
                 .filter(a -> a.type() == Type.COMPLETION && a.pending()).findFirst().orElseThrow();
+        assertReviewArtifact(completion, DevTaskArtifact.TYPE_ACCEPTANCE_SUMMARY, 1);
         assertThat(service.requireStage(acceptance.id()).status()).isEqualTo(Status.WAITING_APPROVAL);
         long beforeDecision = service.latestEventSeq(task.id());
         DevTaskApproval approved = service.decideApproval(task.id(), completion.id(), true, null,
@@ -372,6 +376,15 @@ class DevTaskServiceTest {
                 .isEqualTo(approved);
         assertThat(service.eventsAfter(task.id(), beforeDecision, 10))
                 .extracting(DevTaskEvent::type).containsExactly("approval_decided", "stage_passed", "task_completed");
+    }
+
+    private void assertReviewArtifact(DevTaskApproval approval, String artifactType, int attempt) throws Exception {
+        String artifactId = new ObjectMapper().readTree(approval.payloadJson()).path("reviewArtifactId").asText();
+        DevTaskArtifact artifact = new DevTaskArtifactRepository(jdbc).findById(artifactId).orElseThrow();
+        assertThat(artifact.taskId()).isEqualTo(approval.taskId());
+        assertThat(artifact.stageId()).isEqualTo(approval.stageId());
+        assertThat(artifact.artifactType()).isEqualTo(artifactType);
+        assertThat(artifact.title()).endsWith("（第 " + attempt + " 次）");
     }
 
     @Test

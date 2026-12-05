@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { X, Sun, Moon, Blocks, CircleHelp, ChevronRight, Brain, Check, Zap, Wand2, Server, Route } from 'lucide-react';
+import { X, Sun, Moon, Blocks, CircleHelp, ChevronRight, Brain, Check, Zap, Wand2, Server, Route, ListChecks } from 'lucide-react';
 import { SheetShell } from '@/components/apos/MobileBottomSheet';
 import { ModelChip, PermissionModeChip, MobileChoice } from './PromptComposerChips';
 import { useTurnViewStore, type TurnDensity } from '@/store/turnViewStore';
 import { useSessionStore } from '@/store/sessionStore';
 import { useDialogStore } from '@/store/dialogStore';
 import { useConfigStore } from '@/store/configStore';
+import { useDevTaskStore } from '@/store/devTaskStore';
 import { ACCENT_PRESETS, normalizeAccentHex } from '@/theme/accents';
 import { useOptimizePrompt } from './useOptimizePrompt';
 
@@ -46,6 +47,7 @@ export function MobileComposerNavigation({ optimize }: MobileComposerNavigationP
     const sessionId = useSessionStore(s => s.sessionId);
     const open = panel !== null;
     const openDialog = useDialogStore(s => s.openDialog);
+    const openDevTaskPanel = useDevTaskStore(s => s.openPanel);
     const { theme, setTheme } = useConfigStore();
     const dialog = (type: 'mcp' | 'keybindings' | 'memory' | 'skills') => { setPanel(null); openDialog(type); };
     // 顶栏的设置按钮在手机宽度下不显示，设置弹窗里的「模型服务商」「场景分派」只能从这里进
@@ -88,6 +90,7 @@ export function MobileComposerNavigation({ optimize }: MobileComposerNavigationP
                             hint={optimizeAction.unconfigured ? '还没有配置优化用的模型，点击去设置' : undefined}
                             // 和下面几个弹窗入口一样：先收起面板，否则它会留在弹窗底下，干扰 Esc 关闭和焦点归还
                             run={() => { setPanel(null); optimizeAction.handleClick(); }} />}
+                        <ActionRow label="开发任务" icon={ListChecks} run={() => { setPanel(null); openDevTaskPanel(); }} />
                         <ActionRow label="模型服务商" icon={Server} run={() => openSettings('providers')} />
                         <ActionRow label="场景分派" icon={Route} run={() => openSettings('scenes')} />
                     </div>

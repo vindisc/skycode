@@ -4,8 +4,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { DevTaskDetail, pickFocusStage } from '../DevTaskDetail';
+import { devTaskApi } from '../../../api/devTaskApi';
 
 /** 受控包装：模拟 Workbench 对 selectedStageId 的提升持有。 */
 function Harness() {
@@ -31,6 +32,7 @@ vi.mock('../../../api/devTaskApi', () => ({
     artifacts: vi.fn(),
     pendingInteractions: vi.fn(),
     start: vi.fn(),
+    startStage: vi.fn(),
     skipStage: vi.fn(),
     retryStage: vi.fn(),
     decideApproval: vi.fn(),
@@ -96,6 +98,62 @@ describe('pickFocusStage 焦点优先级', () => {
 });
 
 describe('DevTaskDetail 产物区', () => {
+  it('当前轮次的审批材料同步完成前，旧方案不能解锁审批', () => {
+    const artifact: DevTaskArtifactView = {
+      id: 'old-design', stageId: 'st-design', artifactType: 'design',
+      content: '旧方案正文', title: '技术方案（第 1 次）', contentType: 'markdown',
+      version: 1, createdAt: detail.createdAt,
+    };
+    useDevTaskStore.setState({
+      artifacts: [artifact], artifactsRefreshing: true,
+      approvals: [{
+        id: 'approval', stageId: 'st-design', approvalType: 'stage_result', status: 'pending',
+        payload: { attempt: 2, reviewArtifactId: 'new-design' }, createdAt: detail.createdAt,
+        decision: null, reason: null, version: 1,
+      }],
+    });
+    render(<Harness />);
+    expect(screen.getByText('正在同步审批材料…')).toBeVisible();
+    const approve = screen.getByRole('button', { name: '同意' });
+    expect(approve).toBeDisabled();
+    act(() => useDevTaskStore.setState({
+      artifacts: [{ ...artifact, id: 'new-design', content: '第二轮技术方案正文' }], artifactsRefreshing: false,
+    }));
+    expect(within(document.getElementById('devtask-approvals')!).getByText('第二轮技术方案正文')).toBeVisible();
+    expect(approve).toBeEnabled();
+  });
+
+  it('一次点击确认当前测试方案并启动指定的测试执行阶段', async () => {
+    const planApproval = {
+      id: 'test-plan-approval', stageId: 'st-test-plan', approvalType: 'stage_result' as const,
+      status: 'pending' as const, payload: { attempt: 1 }, createdAt: detail.createdAt,
+      decision: null, reason: null, version: 2,
+    };
+    useDevTaskStore.setState({
+      detail: {
+        ...detail, currentStageKey: 'test_plan', stages: detail.stages.map(candidate => ({
+          ...candidate,
+          status: candidate.stageKey === 'test_plan' ? 'waiting_approval'
+            : candidate.stageKey === 'test_execution' || candidate.stageKey === 'acceptance' ? 'pending' : 'passed',
+        })),
+      },
+      approvals: [planApproval],
+      artifacts: [{
+        id: 'plan', stageId: 'st-test-plan', artifactType: 'test_plan',
+        content: '测试方案正文', title: '测试方案（第 1 次）', contentType: 'markdown',
+        version: 1, createdAt: detail.createdAt,
+      }],
+    });
+    vi.mocked(devTaskApi.decideApproval).mockResolvedValueOnce({ ...planApproval, status: 'approved' });
+    vi.mocked(devTaskApi.startStage).mockResolvedValueOnce(stage('st-test-exec', 'test_execution', 'running'));
+    vi.mocked(devTaskApi.detail).mockResolvedValueOnce(useDevTaskStore.getState().detail!);
+    vi.mocked(devTaskApi.approvals).mockResolvedValueOnce([]);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: '确认方案并开始测试' }));
+    await waitFor(() => expect(devTaskApi.startStage).toHaveBeenCalledWith('t1', 'st-test-exec'));
+    expect(devTaskApi.decideApproval).toHaveBeenCalledWith('t1', planApproval.id, 'approve', undefined, 2);
+  });
+
   it('选中阶段产物按类型分组、最新版本默认展开', async () => {
     useDevTaskStore.setState({
       artifacts: [

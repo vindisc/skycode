@@ -17,6 +17,7 @@ export const ARTIFACT_REFRESH_EVENT_TYPES: ReadonlySet<string> = new Set([
   'stage_passed',
   'stage_blocked',
   'stage_reconciled',
+  'approval_requested',
 ]);
 
 /** 纯函数：该事件是否应触发产物列表刷新（供单测直接覆盖）。 */
@@ -34,13 +35,13 @@ export function useDevTaskChannel(taskId: string | null | undefined): void {
     const store = useDevTaskStore.getState();
     switch (envelope.type) {
       case 'devtask_event':
+        if (shouldRefreshArtifacts(envelope.eventType)) {
+          store.scheduleArtifactsRefresh(envelope.taskId);
+        }
         // 低延迟通知：补取该 seq 之后的事件（数据库为权威，天然去重）
         void store.loadEventsAfter(envelope.taskId, store.latestSeq);
         void store.refreshDetail();
         void store.loadApprovals(envelope.taskId);
-        if (shouldRefreshArtifacts(envelope.eventType)) {
-          store.scheduleArtifactsRefresh(envelope.taskId);
-        }
         break;
       case 'devtask_interaction':
         void store.loadPendingInteractions(envelope.taskId);

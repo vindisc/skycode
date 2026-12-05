@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { shouldRefreshArtifacts } from '../useDevTaskChannel';
 
 describe('shouldRefreshArtifacts', () => {
-  it('阶段结果/受阻/对账事件触发刷新', () => {
-    for (const type of ['stage_run_finished', 'stage_passed', 'stage_blocked', 'stage_reconciled']) {
+  it('阶段结果、受阻、对账和审批请求触发刷新', () => {
+    for (const type of ['stage_run_finished', 'stage_passed', 'stage_blocked', 'stage_reconciled', 'approval_requested']) {
       expect(shouldRefreshArtifacts(type)).toBe(true);
     }
   });

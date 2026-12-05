@@ -123,7 +123,7 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
     artifactGeneration += 1;
     interactionGeneration += 1;
     if (artifactDebounceTimer) { clearTimeout(artifactDebounceTimer); artifactDebounceTimer = null; }
-    set({ currentTaskId: taskId, detailLoading: true, openError: null, openErrorStatus: null, events: [], latestSeq: 0, approvals: [], artifacts: [], artifactsRefreshing: false, artifactsError: null, pendingInteractions: [] });
+    set({ currentTaskId: taskId, detailLoading: true, openError: null, openErrorStatus: null, events: [], latestSeq: 0, approvals: [], artifacts: [], artifactsRefreshing: true, artifactsError: null, pendingInteractions: [] });
     try {
       const detail = await devTaskApi.detail(taskId);
       if (get().currentTaskId !== taskId) return;
@@ -139,7 +139,7 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
       const message = e instanceof Error ? e.message : '打开任务失败';
       const status = typeof (e as { status?: unknown })?.status === 'number'
         ? (e as { status: number }).status : null;
-      set({ detailLoading: false, openError: message, openErrorStatus: status, actionError: message });
+      set({ detailLoading: false, artifactsRefreshing: false, openError: message, openErrorStatus: status, actionError: message });
     }
   },
   closeTask: () => {
@@ -215,6 +215,7 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
   artifactsRefreshing: false,
   artifactsError: null,
   loadArtifacts: async (taskId) => {
+    if (get().currentTaskId !== taskId) return;
     const generation = ++artifactGeneration;
     // 保留已有产物，只标记刷新中（防闪回 0 条）
     set({ artifactsRefreshing: true, artifactsError: null });
@@ -229,7 +230,11 @@ export const useDevTaskStore = create<DevTaskState>()((set, get) => ({
     }
   },
   scheduleArtifactsRefresh: (taskId) => {
+    if (get().currentTaskId !== taskId) return;
     if (artifactDebounceTimer) clearTimeout(artifactDebounceTimer);
+    // 立即标记，阶段状态先抵达时展示同步中。作废已经在途的旧快照。
+    artifactGeneration += 1;
+    set({ artifactsRefreshing: true, artifactsError: null });
     artifactDebounceTimer = setTimeout(() => {
       artifactDebounceTimer = null;
       if (get().currentTaskId === taskId) void get().loadArtifacts(taskId);

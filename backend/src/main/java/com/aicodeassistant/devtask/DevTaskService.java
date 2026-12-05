@@ -363,14 +363,14 @@ public class DevTaskService {
             }
             boolean success = outcome.success();
             if (success) {
-                persistStageOutput(task, stage, outcome, structured);
+                DevTaskArtifact reviewArtifact = persistStageOutput(task, stage, outcome, structured);
                 DevTaskStage.Status target = stage.approvalPolicy() == ApprovalPolicy.MANUAL
                         ? DevTaskStage.Status.WAITING_APPROVAL
                         : DevTaskStage.Status.PASSED;
                 if (stage.stageKey() == StageKey.TEST_EXECUTION) {
                     target = resolveTestExecutionTarget(stage, outcome);
                 }
-                finishStageRun(task, stage, outcome, target, success);
+                finishStageRun(task, stage, outcome, target, reviewArtifact.id());
             } else {
                 blockedStageRun(task, stage, outcome);
             }
@@ -394,7 +394,7 @@ public class DevTaskService {
     }
 
     private void finishStageRun(DevTask task, DevTaskStage stage, StageRunOutcome outcome,
-                                DevTaskStage.Status target, boolean success) {
+                                DevTaskStage.Status target, String reviewArtifactId) {
         String summary = evidenceOverridesPass(outcome)
                 ? "已确认用例尚未全部取得通过证据" : firstLine(outcome.resultText());
         int updated = stages.casTransition(stage.id(), stage.version(),
@@ -409,7 +409,7 @@ public class DevTaskService {
                 "stageId", stage.id(),
                 "stageKey", stage.stageKey().dbValue(),
                 "attempt", outcome.attempt(),
-                "success", success,
+                "success", true,
                 "stopReason", outcome.stopReason() == null ? "" : outcome.stopReason(),
                 "verdict", effectiveVerdict(outcome)));
 
@@ -420,7 +420,7 @@ public class DevTaskService {
                 appendEvent(task.id(), "stage_passed", DevTaskEvent.ACTOR_AGENT, task.id(),
                         Map.of("stageId", stage.id(), "stageKey", stage.stageKey().dbValue()));
             }
-            case WAITING_APPROVAL -> createStageApproval(task, after, outcome);
+            case WAITING_APPROVAL -> createStageApproval(task, after, outcome, reviewArtifactId);
             case FAILED -> appendEvent(task.id(), "test_round_failed", DevTaskEvent.ACTOR_AGENT, task.id(),
                     Map.of("stageId", stage.id(), "repairRound", after.repairRound(),
                             "maxRepairRounds", task.maxRepairRounds(),
@@ -468,7 +468,8 @@ public class DevTaskService {
         return evidenceOverridesPass(outcome) ? "fail" : extractVerdict(outcome.structuredResultJson());
     }
 
-    private void createStageApproval(DevTask task, DevTaskStage stage, StageRunOutcome outcome) {
+    private void createStageApproval(DevTask task, DevTaskStage stage, StageRunOutcome outcome,
+                                     String reviewArtifactId) {
         Type type = stage.stageKey() == StageKey.ACCEPTANCE
                 ? Type.COMPLETION
                 : (stage.stageKey() == StageKey.TEST_EXECUTION ? Type.REPAIR_LIMIT : Type.STAGE_RESULT);
@@ -477,6 +478,7 @@ public class DevTaskService {
             payload.put("stageId", stage.id());
             payload.put("stageKey", stage.stageKey().dbValue());
             payload.put("attempt", outcome.attempt());
+            payload.put("reviewArtifactId", reviewArtifactId);
             payload.put("resultSummary", firstLine(outcome.resultText()));
             if (stage.stageKey() == StageKey.TEST_EXECUTION) {
                 payload.put("repairRoundsUsed", stage.repairRound());
@@ -834,7 +836,8 @@ public class DevTaskService {
 
     // ───── 内部工具 ─────
 
-    private void persistStageOutput(DevTask task, DevTaskStage stage, StageRunOutcome outcome, String structured) {
+    private DevTaskArtifact persistStageOutput(DevTask task, DevTaskStage stage, StageRunOutcome outcome,
+                                               String structured) {
         String artifactType = switch (stage.stageKey()) {
             case REQUIREMENT -> DevTaskArtifact.TYPE_REQUIREMENT_SUMMARY;
             case DESIGN -> DevTaskArtifact.TYPE_DESIGN;
@@ -847,7 +850,7 @@ public class DevTaskService {
         if (evidenceOverridesPass(outcome)) {
             resultText = "**系统判定：已确认用例尚未全部取得通过证据。请查看本次用例执行证据。**\n\n" + resultText;
         }
-        artifacts.insert(task.id(), stage.id(), artifactType,
+        DevTaskArtifact reviewArtifact = artifacts.insert(task.id(), stage.id(), artifactType,
                 stageTitle(stage) + "（第 " + outcome.attempt() + " 次）",
                 resultText, "markdown", null);
         if (structured != null && evidenceOverridesPass(outcome)) {
@@ -873,6 +876,7 @@ public class DevTaskService {
             artifacts.insert(task.id(), stage.id(), DevTaskArtifact.TYPE_PROGRESS_SUMMARY,
                     "第 " + outcome.attempt() + " 次尝试进度摘要", outcome.progressSummary(), "markdown", null);
         }
+        return reviewArtifact;
     }
 
     private String testPlanWithAttempt(StageRunOutcome outcome) {

@@ -17,6 +17,7 @@ import { useDevTaskStore } from '../../store/devTaskStore';
 import {
   DEV_TASK_STAGE_LABELS,
   DEV_TASK_STAGE_STATUS_LABELS,
+  type DevTaskApprovalView,
   type DevTaskArtifactView,
   type DevTaskEventView,
   type DevTaskPendingInteraction,
@@ -233,7 +234,7 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
             </section>
 
             {/* 审批 / 授权：最需要关注的内容 */}
-            <ApprovalCard sectionRef={approvalSectionRef} waiting={hasPendingApproval} onActed={() => void refreshDetail()} />
+            <ApprovalCard sectionRef={approvalSectionRef} waiting={hasPendingApproval} onTestStarted={selectStage} />
             <PendingInteractionCard sectionRef={interactionSectionRef} />
 
             {actionError && (
@@ -400,7 +401,8 @@ function StageWorkspace({ stage, busy, focusArtifactId, focusNonce, onSkip, onRe
       {/* 产物卡 */}
       <div className="mt-3 flex flex-col gap-2">
         {groups.length === 0 && (
-          <StageArtifactsEmpty stage={stage} hasAnyArtifacts={artifacts.length > 0} />
+          artifactsRefreshing ? <p role="status" className="text-xs text-t3">正在加载本阶段产物…</p>
+            : !artifactsError && <StageArtifactsEmpty stage={stage} hasAnyArtifacts={artifacts.length > 0} />
         )}
         {groups.map(([type, list]) => (
           <ArtifactGroup key={type} type={type} artifacts={list}
@@ -552,22 +554,51 @@ function AssociateWorkspaceCard({ disabled, onDone }: { disabled: boolean; onDon
   );
 }
 
-function ApprovalCard({ sectionRef, waiting, onActed }: { sectionRef: RefObject<HTMLElement>; waiting: boolean; onActed: () => void }) {
+function ApprovalCard({ sectionRef, waiting, onTestStarted }: {
+  sectionRef: RefObject<HTMLElement>; waiting: boolean; onTestStarted: (stageId: string) => void;
+}) {
   const approvals = useDevTaskStore(s => s.approvals);
   const pending = approvals.filter(a => a.status === 'pending');
   const detail = useDevTaskStore(s => s.detail);
+  const artifacts = useDevTaskStore(s => s.artifacts);
+  const artifactsRefreshing = useDevTaskStore(s => s.artifactsRefreshing);
+  const artifactsError = useDevTaskStore(s => s.artifactsError);
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   const [reason, setReason] = useState<Record<string, string>>({});
   if (!detail) return null;
 
-  const decide = async (approvalId: string, decision: 'approve' | 'reject') => {
+  const refresh = async () => {
+    const store = useDevTaskStore.getState();
+    if (store.currentTaskId !== detail.id) return;
+    await Promise.all([store.refreshDetail(), store.loadApprovals(detail.id)]);
+  };
+
+  const decide = async (approval: DevTaskApprovalView, decision: 'approve' | 'reject', nextStage?: DevTaskStageView) => {
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
+    const { setActionError } = useDevTaskStore.getState();
+    setActionError(null);
+    let approved = false;
     try {
-      await devTaskApi.decideApproval(detail.id, approvalId, decision, reason[approvalId]?.trim() || undefined);
-      onActed();
+      const decided = await devTaskApi.decideApproval(detail.id, approval.id, decision,
+        reason[approval.id]?.trim() || undefined, approval.version);
+      approved = decided.status === 'approved';
+      if (approved && nextStage) {
+        await devTaskApi.startStage(detail.id, nextStage.id);
+        if (useDevTaskStore.getState().currentTaskId === detail.id) onTestStarted(nextStage.id);
+      }
     } catch (e) {
-      useDevTaskStore.getState().setActionError(`审批失败：${e instanceof Error ? e.message : '未知错误'}`);
+      if (useDevTaskStore.getState().currentTaskId === detail.id) {
+        const message = e instanceof Error ? e.message : '未知错误';
+        setActionError(approved
+          ? `测试方案已确认，未能确认测试是否启动。请查看测试执行状态。${message}`
+          : `审批失败：${message}`);
+      }
     } finally {
+      await refresh();
+      submitting.current = false;
       setBusy(false);
     }
   };
@@ -581,54 +612,106 @@ function ApprovalCard({ sectionRef, waiting, onActed }: { sectionRef: RefObject<
       {pending.length === 0 && (
         <div className="mt-2 flex items-center gap-3 text-13 text-t2">
           <span>审批信息同步中</span>
-          <button type="button" onClick={onActed} className="panel-control min-h-9 rounded-sm px-3 text-accent2">刷新审批</button>
+          <button type="button" onClick={() => void refresh()} className="panel-control min-h-9 rounded-sm px-3 text-accent2">刷新审批</button>
         </div>
       )}
       <ul className="mt-2 flex flex-col gap-3">
-        {pending.map(approval => (
-          <li key={approval.id} className="rounded-sm border border-[var(--v2-border-hairline)] bg-sunken2 p-3">
-            <p className="text-13 text-t1">
-              {approval.approvalType === 'completion' ? '任务完成确认'
-                : approval.approvalType === 'repair_limit' ? '测试修复轮数超限'
-                : approval.approvalType === 'test_exception' ? '测试例外处置'
-                : '阶段产物确认'}
-            </p>
-            {typeof approval.payload.hint === 'string' && (
-              <p className="mt-1 text-xs text-t3">{approval.payload.hint}</p>
-            )}
-            {typeof approval.payload.resultSummary === 'string' && (
-              <p className="mt-1 line-clamp-3 text-xs text-t3">{approval.payload.resultSummary}</p>
-            )}
-            <input
-              value={reason[approval.id] ?? ''}
-              onChange={e => setReason(r => ({ ...r, [approval.id]: e.target.value }))}
-              placeholder="意见 / 驳回理由（可选）"
-              className="mt-2 w-full rounded-sm border border-[var(--v2-border-outline)] bg-surface2 px-2.5 py-1.5 text-xs text-t1 outline-none focus:border-accent2"
-            />
-            <div className="mt-2 flex gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void decide(approval.id, 'approve')}
-                className="panel-control min-h-9 flex-1 rounded-sm bg-ok px-3 text-13 font-medium text-white disabled:opacity-40"
-              >
-                同意
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void decide(approval.id, 'reject')}
-                className="panel-control min-h-9 flex-1 rounded-sm bg-err px-3 text-13 font-medium text-white disabled:opacity-40"
-              >
-                驳回
-              </button>
-            </div>
-          </li>
-        ))}
+        {pending.map(approval => {
+          const stage = detail.stages.find(candidate => candidate.id === approval.stageId);
+          const reviewId = approval.payload.reviewArtifactId;
+          const attempt = approval.payload.attempt;
+          const artifactType = stage?.stageKey === 'design' ? 'design'
+            : stage?.stageKey === 'test_plan' ? 'test_plan'
+            : approval.approvalType === 'repair_limit' ? 'test_evidence' : 'acceptance_summary';
+          // 迁移前的审批可用既有产物命名匹配轮次，避免误把上一次方案当作当前方案。
+          const requiresArtifact = typeof reviewId === 'string' || approval.approvalType === 'stage_result'
+            || approval.approvalType === 'repair_limit'
+            || (approval.approvalType === 'completion' && typeof attempt === 'number' && !!stage);
+          const reviewArtifact = artifacts.find(artifact => artifact.stageId === approval.stageId
+            && (typeof reviewId === 'string' ? artifact.id === reviewId
+              : artifact.artifactType === artifactType
+                && (typeof attempt !== 'number' || artifact.title.endsWith(`（第 ${attempt} 次）`))));
+          const canDecide = !requiresArtifact || !!reviewArtifact?.content?.trim();
+          const nextStage = approval.approvalType === 'stage_result' && stage?.stageKey === 'test_plan' && detail.workspaceRoot
+            ? detail.stages.find(candidate => candidate.stageKey === 'test_execution' && candidate.status === 'pending') : undefined;
+          const latestTestEvidence = approval.approvalType === 'completion'
+            ? artifacts.find(artifact => artifact.artifactType === 'test_case_trace')
+              ?? artifacts.find(artifact => artifact.artifactType === 'test_evidence') : undefined;
+          return (
+            <li key={approval.id} className="rounded-sm border border-[var(--v2-border-hairline)] bg-sunken2 p-3">
+              <p className="text-13 text-t1">
+                {approval.approvalType === 'completion' ? '任务完成确认'
+                  : approval.approvalType === 'repair_limit' ? '测试修复轮数超限'
+                  : approval.approvalType === 'test_exception' ? '测试例外处置'
+                  : '阶段产物确认'}
+              </p>
+              {typeof approval.payload.hint === 'string' && (
+                <p className="mt-1 text-xs text-t3">{approval.payload.hint}</p>
+              )}
+              {!reviewArtifact && typeof approval.payload.resultSummary === 'string' && (
+                <p className="mt-1 line-clamp-3 text-xs text-t3">{approval.payload.resultSummary}</p>
+              )}
+              {reviewArtifact?.content && (
+                <details open className="mt-2 rounded-sm border border-[var(--v2-border-hairline)] bg-surface2">
+                  <summary className="panel-control min-h-10 cursor-pointer px-3 py-2 text-13 font-medium">{artifactTypeLabel(reviewArtifact.artifactType)}</summary>
+                  <div className="min-w-0 px-3 pb-3 text-xs text-t2"><ArtifactContent artifact={reviewArtifact} /></div>
+                </details>
+              )}
+              {latestTestEvidence?.content && (
+                <details className="mt-2 rounded-sm border border-[var(--v2-border-hairline)] bg-surface2">
+                  <summary className="panel-control min-h-10 cursor-pointer px-3 py-2 text-13">最近一次测试执行证据</summary>
+                  <div className="min-w-0 px-3 pb-3 text-xs text-t2"><ArtifactContent artifact={latestTestEvidence} /></div>
+                </details>
+              )}
+              {!canDecide && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-t3">
+                  <span role="status">{artifactsRefreshing ? '正在同步审批材料…'
+                    : artifactsError ? `审批材料加载失败：${artifactsError}`
+                    : '尚未取得本次审批材料，请刷新后查看。'}</span>
+                  {!artifactsRefreshing && (
+                    <button type="button" onClick={() => void useDevTaskStore.getState().loadArtifacts(detail.id)}
+                            className="panel-control min-h-9 rounded-sm px-2 text-accent2">刷新审批材料</button>
+                  )}
+                </div>
+              )}
+              <input
+                value={reason[approval.id] ?? ''}
+                onChange={e => setReason(r => ({ ...r, [approval.id]: e.target.value }))}
+                placeholder="意见 / 驳回理由（可选）"
+                className="mt-2 w-full rounded-sm border border-[var(--v2-border-outline)] bg-surface2 px-2.5 py-1.5 text-xs text-t1 outline-none focus:border-accent2"
+              />
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  disabled={busy || !canDecide}
+                  onClick={() => void decide(approval, 'approve', nextStage)}
+                  className="panel-control min-h-9 flex-1 rounded-sm bg-ok px-3 text-13 font-medium text-white disabled:opacity-40"
+                >
+                  {nextStage ? '确认方案并开始测试' : approval.approvalType === 'completion' ? '确认完成' : '同意'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !canDecide}
+                  onClick={() => void decide(approval, 'reject')}
+                  className="panel-control min-h-9 flex-1 rounded-sm bg-err px-3 text-13 font-medium text-white disabled:opacity-40"
+                >
+                  驳回
+                </button>
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
 }
+
+const AUTHORIZATION_SCOPES: Record<string, { label: string; description: string }> = {
+  once: { label: '允许一次', description: '仅批准眼前这一条工具请求。' },
+  run: { label: '本次执行内允许', description: '当前运行中，Agent 自己发出的匹配操作可直接执行。' },
+  session: { label: '本阶段会话内允许', description: '当前阶段内，Agent 和子任务发出的匹配操作可直接执行。重试时重新授权。' },
+  workspace: { label: '在此工作区内记住', description: '授权有效期内，后续任务也可直接执行此工作区中匹配的操作。' },
+};
 
 function PendingInteractionCard({ sectionRef }: { sectionRef: RefObject<HTMLElement> }) {
   const pending = useDevTaskStore(s => s.pendingInteractions);
@@ -728,16 +811,23 @@ function PendingInteractionCard({ sectionRef }: { sectionRef: RefObject<HTMLElem
                       {interaction.prompt.inputSummary}
                     </pre>
                   )}
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {interaction.options.map(option => (
-                      <button key={option.optionId} type="button" disabled={!ready || busy}
-                              onClick={() => decidePermission(interaction, option)}
-                              className={`panel-control min-h-10 flex-1 rounded-sm px-3 text-13 font-medium text-white disabled:opacity-40 ${option.decision === 'allow' ? 'bg-ok' : 'bg-err'}`}>
-                        {option.decision === 'allow'
-                          ? ({ once: '允许一次', run: '本次执行内允许', session: '本阶段会话内允许' }[option.scope] ?? '允许')
-                          : '拒绝'}
-                      </button>
-                    ))}
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {interaction.options.map(option => {
+                      const allowed = option.decision === 'allow';
+                      const scope = allowed ? AUTHORIZATION_SCOPES[option.scope] : undefined;
+                      const descriptionId = `devtask-permission-${interaction.interactionId}-${option.optionId}`;
+                      return (
+                        <div key={option.optionId} className="min-w-0">
+                          <button type="button" disabled={!ready || busy} aria-describedby={scope ? descriptionId : undefined}
+                                  onClick={() => decidePermission(interaction, option)}
+                                  className={`panel-control min-h-10 w-full rounded-sm px-3 py-2 text-13 font-medium disabled:opacity-40 ${allowed && option.scope === 'once'
+                                    ? 'bg-ok text-white' : allowed ? 'bg-surface2 text-t1' : 'bg-err text-white'}`}>
+                            {allowed ? scope?.label ?? '允许' : '拒绝'}
+                          </button>
+                          {scope && <p id={descriptionId} className="mt-1 px-1 text-xs text-t3">{scope.description}</p>}
+                        </div>
+                      );
+                    })}
                   </div>
                 </>
               )}

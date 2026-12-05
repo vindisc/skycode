@@ -6,6 +6,7 @@ import { useModelStore } from '@/store/modelStore';
 import { useTurnViewStore } from '@/store/turnViewStore';
 import { useDialogStore } from '@/store/dialogStore';
 import { useNotificationStore } from '@/store/notificationStore';
+import { useDevTaskStore } from '@/store/devTaskStore';
 
 const mocks = vi.hoisted(() => ({ available: true, start: vi.fn() }));
 const promptApi = vi.hoisted(() => ({ status: vi.fn(), optimize: vi.fn() }));
@@ -23,6 +24,7 @@ beforeEach(() => {
     useTurnViewStore.setState({ density: 'compact', expandOverrides: {} });
     useModelStore.setState({ models: [{ id: 'kimi-k3', displayName: 'Kimi K3', maxImages: 0, supportsImages: false }], loading: false, error: null });
     useNotificationStore.setState({ notifications: [] });
+    useDevTaskStore.setState({ panelActive: false });
     // 这个文件里所有用例都会挂载手机输入条，状态接口的 mock 必须有返回值
     promptApi.status.mockReset();
     promptApi.status.mockResolvedValue(OPTIMIZE_ENABLED);
@@ -121,6 +123,14 @@ it('从手机更多操作打开 Skill 管理并关闭底部面板', async () => 
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '更多操作' })).not.toBeInTheDocument());
 });
 
+it('从手机更多操作进入开发任务并关闭底部面板', async () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: '更多' }));
+    fireEvent.click(screen.getByRole('button', { name: '开发任务' }));
+    expect(useDevTaskStore.getState().panelActive).toBe(true);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '更多操作' })).not.toBeInTheDocument());
+});
+
 // 输入条那一排在手机上已经排满（390px 宽只剩 28px 空隙），所以优化提示词和设置页的入口都放在「更多操作」里；
 // 顶栏的设置按钮在手机宽度下不显示，这里是它们唯一的入口。
 describe('手机更多操作里的优化提示词与设置入口', () => {
@@ -134,7 +144,7 @@ describe('手机更多操作里的优化提示词与设置入口', () => {
         promptApi.status.mockResolvedValue(OPTIMIZE_ENABLED);
     });
 
-    it('那一排按钮保持原样，三个入口都在更多操作里', () => {
+    it('那一排按钮保持原样，相关入口都在更多操作里', () => {
         mount();
         // 不能再往输入条那一排加按钮，否则 390px 宽的手机上「发送」会被挤到第二行
         const rowButtons = Array.from(screen.getByTestId('mobile-persistent-actions').querySelectorAll('button'))
@@ -143,6 +153,7 @@ describe('手机更多操作里的优化提示词与设置入口', () => {
 
         const more = openMore();
         expect(within(more).getByRole('button', { name: /优化提示词/ })).toBeInTheDocument();
+        expect(within(more).getByRole('button', { name: '开发任务' })).toBeInTheDocument();
         expect(within(more).getByRole('button', { name: '模型服务商' })).toBeInTheDocument();
         expect(within(more).getByRole('button', { name: '场景分派' })).toBeInTheDocument();
     });
