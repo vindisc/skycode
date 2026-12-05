@@ -26,6 +26,10 @@ public final class DevTaskStagePrompts {
     }
 
     public static String stageInstruction(StageKey key) {
+        return stageInstruction(key, false);
+    }
+
+    private static String stageInstruction(StageKey key, boolean testOnly) {
         return switch (key) {
             case REQUIREMENT -> """
                     请理解以上需求/缺陷描述，阅读工作区代码，产出：
@@ -48,23 +52,27 @@ public final class DevTaskStagePrompts {
                     3) 结束时给出变更摘要（改了什么、为什么、涉及文件）。
                     不要运行完整测试套件（测试执行由后续阶段负责）；可以做语法级自查。""";
             case TEST_PLAN -> """
-                    请根据需求与变更摘要产出测试方案：
+                    %s：
                     1) 测试点清单（覆盖正常路径、边界、回归风险）；
                     2) 每个测试点对应的验证方式（现有测试/新增测试/手动命令）；
                     3) 执行环境与命令（工作目录、命令、预期输出）；
                     4) 明确无法覆盖的部分。本阶段不要执行测试。
                     5) 对能用 Bash 退出码断言业务预期的用例，在结构化 testCases 中填写唯一用例 ID（例如 TC-1）、业务规则、
                        完整命令及期望退出码，并在方案正文中列出相同 ID。命令应能真正断言行为，不要用 echo 模拟结果、
-                       隐藏命令退出码或在命令中包含凭据。若同一命令覆盖多条规则，合并成一个用例。""";
+                       隐藏命令退出码或在命令中包含凭据。若同一命令覆盖多条规则，合并成一个用例。"""
+                    .formatted(testOnly ? "根据测试目标和现有工作区产出测试方案，必要时向用户确认可验收的预期"
+                            : "请根据需求与变更摘要产出测试方案");
             case TEST_EXECUTION -> """
                     请按测试方案执行可用的测试/验证命令：
                     1) 逐项执行并记录：命令、工作目录、退出码、关键输出；
                     2) 汇总通过项/失败项/未执行项；
                     3) 失败项给出归因建议（本次改动引入 / 既有问题 / 环境问题），附证据；
-                    4) 如存在失败且可修复，给出修复计划（仅计划，除非判定修复属于本次改动范围内的明确缺陷，可直接修复后复测）。
+                    4) %s。
                     如果提供了【已确认的可执行用例】，请从任务工作区用一个独立的前台 Bash 调用逐字执行每条命令。
                     不要拼接 echo、包装或替换命令；重试仍按相同的用例 ID 和命令验证，在输出中逐条引用 ID。
-                    系统会把实际记录的退出码与预期比较。归因建议不能作为豁免依据，最终由人工判断。""";
+                    系统会把实际记录的退出码与预期比较。归因建议不能作为豁免依据，最终由人工判断。"""
+                    .formatted(testOnly ? "失败项给出可复现的缺陷线索，包含用例 ID、复现步骤、预期、实际和证据，不修改被测实现或原有断言"
+                            : "如存在失败且可修复，给出修复计划（仅计划，除非判定修复属于本次改动范围内的明确缺陷，可直接修复后复测）");
             case ACCEPTANCE -> """
                     请汇总整个任务的完成情况，产出验收材料：
                     1) 通过项（引用测试证据）；
@@ -101,7 +109,12 @@ public final class DevTaskStagePrompts {
                                        String userMessages, String previousProgressSummary) {
         StringJoiner joiner = new StringJoiner("\n\n");
         joiner.add("【任务】" + task.title());
-        joiner.add("【类型】" + (task.kind() == DevTask.Kind.DEFECT ? "缺陷" : "需求"));
+        joiner.add("【类型】" + (task.testOnly() ? "独立测试任务" : task.kind() == DevTask.Kind.DEFECT ? "缺陷" : "需求"));
+        if (task.testOnly()) {
+            joiner.add("【测试范围】基于当前工作区生成方案、执行验证并记录证据。"
+                    + "受测实现及现有测试断言由外部人员维护；不要通过命令修改它们，也不要降低断言要求。"
+                    + "修复后可按相同用例和命令复测。");
+        }
         if (task.requirement() != null && !task.requirement().isBlank()) {
             joiner.add("【需求原文】\n" + task.requirement());
         }
@@ -117,10 +130,10 @@ public final class DevTaskStagePrompts {
             joiner.add("【用户补充】\n" + userMessages);
         }
         joiner.add("【本轮任务：" + stageTitle(stageKey) + "（第 " + attempt + " 次执行）】\n"
-                + stageInstruction(stageKey));
+                + stageInstruction(stageKey, task.testOnly()));
         if (stageKey == StageKey.TEST_EXECUTION && repairRound > 0) {
-            joiner.add("【修复轮次】这是第 " + repairRound + " 轮修复验证（上限 "
-                    + task.maxRepairRounds() + "）。优先验证上一轮失败项是否已解决。");
+            joiner.add("【" + (task.testOnly() ? "复测" : "修复") + "轮次】这是第 " + repairRound + " 轮验证（上限 "
+                    + task.maxRepairRounds() + "）。优先重新执行上一轮失败的用例。");
         }
         if (previousProgressSummary != null && !previousProgressSummary.isBlank()) {
             joiner.add("""

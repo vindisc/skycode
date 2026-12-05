@@ -30,6 +30,21 @@ const STAGES: DevTaskStageView[] = [
 ];
 
 describe('DevTaskWorkflowMap', () => {
+  it('独立测试任务只显示三个测试阶段，无方案跳过分支', () => {
+    const stages = [
+      stage('s4', 'test_plan', 'pending'),
+      stage('s5', 'test_execution', 'pending'),
+      stage('s6', 'acceptance', 'pending'),
+    ];
+    const onSelect = vi.fn();
+    render(<DevTaskWorkflowMap stages={stages} selectedNode={null} currentStageKey="test_plan"
+      testOnly onSelectNode={onSelect} orientation="vertical" />);
+    expect(screen.getAllByRole('button')).toHaveLength(3);
+    expect(screen.queryByRole('button', { name: /测试方案·|需求分析|编码实现/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^测试方案/ }));
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'stage', stageId: 's4' });
+  });
+
   it('六阶段与状态标签按服务端 stages 呈现（不只靠颜色）', () => {
     render(<DevTaskWorkflowMap stages={STAGES} selectedNode={{ kind: 'stage', stageId: 's2' }} currentStageKey="design" onSelectNode={vi.fn()} orientation="vertical" />);
     for (const name of ['需求分析', '技术方案', '编码实现', '测试方案', '测试执行', '人工验收']) {

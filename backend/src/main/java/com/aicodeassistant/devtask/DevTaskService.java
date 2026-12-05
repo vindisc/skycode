@@ -99,6 +99,13 @@ public class DevTaskService {
     public DevTask createTask(String title, Kind kind, String requirement, String workspaceRoot,
                               String projectId, PermissionSetting permissionMode, Integer maxRepairRounds,
                               String actorId) {
+        return createTask(title, kind, requirement, workspaceRoot, projectId, permissionMode, maxRepairRounds,
+                actorId, false);
+    }
+
+    public DevTask createTask(String title, Kind kind, String requirement, String workspaceRoot,
+                              String projectId, PermissionSetting permissionMode, Integer maxRepairRounds,
+                              String actorId, boolean testOnly) {
         if (title == null || title.isBlank()) {
             throw DevTaskException.badRequest("DEVTASK_TITLE_REQUIRED", "任务标题不能为空");
         }
@@ -111,20 +118,28 @@ public class DevTaskService {
         if (maxRepairRounds != null && (maxRepairRounds < 0 || maxRepairRounds > 10)) {
             throw DevTaskException.badRequest("DEVTASK_REPAIR_ROUNDS_INVALID", "修复轮数须在 0-10 之间");
         }
+        requireTestOnlyPermission(testOnly, permissionMode);
         DevTask task = new DevTask(DevTaskRepository.newId(), title.strip(),
                 kind == null ? Kind.REQUIREMENT : kind, requirement,
                 Status.DRAFT, workspaceRoot, projectId, false,
                 permissionMode == null ? PermissionSetting.DEFAULT : permissionMode,
                 maxRepairRounds == null ? 3 : maxRepairRounds,
-                null, false, 0, actorId, Instant.now(), Instant.now(), null, null);
+                testOnly ? StageKey.TEST_PLAN.dbValue() : null, false, 0, actorId,
+                Instant.now(), Instant.now(), null, null, testOnly);
         return write(() -> {
             DevTask inserted = tasks.insert(task);
-            stages.insertTemplate(inserted.id(), DEFAULT_APPROVAL_POLICIES);
+            stages.insertTemplate(inserted.id(), DEFAULT_APPROVAL_POLICIES, inserted.testOnly());
             appendEvent(inserted.id(), "task_created", DevTaskEvent.ACTOR_USER, actorId,
                     Map.of("title", inserted.title(), "kind", inserted.kind().name().toLowerCase(),
-                            "hasWorkspace", inserted.hasWorkspace()));
+                            "hasWorkspace", inserted.hasWorkspace(), "testOnly", inserted.testOnly()));
             return inserted;
         });
+    }
+
+    private static void requireTestOnlyPermission(boolean testOnly, PermissionSetting permissionMode) {
+        if (testOnly && permissionMode == PermissionSetting.AUTO_APPROVE) {
+            throw DevTaskException.badRequest("DEVTASK_TEST_ONLY_PERMISSION_REQUIRED", "测试任务需要人工确认工具授权");
+        }
     }
 
     public DevTask associateWorkspace(String taskId, String workspacePath, String projectId,
@@ -184,6 +199,7 @@ public class DevTaskService {
             if (maxRepairRounds != null && (maxRepairRounds < 0 || maxRepairRounds > 10)) {
                 throw DevTaskException.badRequest("DEVTASK_REPAIR_ROUNDS_INVALID", "修复轮数须在 0-10 之间");
             }
+            requireTestOnlyPermission(fresh.testOnly(), permissionMode);
             int updated = tasks.casUpdate(taskId, expected, title == null ? null : title.strip(),
                     null, requirement,
                     permissionMode == null ? null : permissionMode.name(),
@@ -207,7 +223,7 @@ public class DevTaskService {
     public DevTaskStage startStage(String taskId, String actorId) {
         DevTask task = requireTask(taskId);
         if (!task.hasWorkspace()) {
-            throw DevTaskException.conflict("DEVTASK_WORKSPACE_REQUIRED", "请先关联工作区，才能开始需求分析");
+            throw DevTaskException.conflict("DEVTASK_WORKSPACE_REQUIRED", "请先关联工作区，才能开始任务");
         }
         workspaces.requireUsable(task.workspaceRoot());
         return launchStage(task, null, actorId, false);
@@ -220,14 +236,14 @@ public class DevTaskService {
     public DevTaskStage startStage(String taskId, String stageId, String actorId) {
         DevTask task = requireTask(taskId);
         if (!task.hasWorkspace()) {
-            throw DevTaskException.conflict("DEVTASK_WORKSPACE_REQUIRED", "请先关联工作区，才能开始需求分析");
+            throw DevTaskException.conflict("DEVTASK_WORKSPACE_REQUIRED", "请先关联工作区，才能开始任务");
         }
         workspaces.requireUsable(task.workspaceRoot());
         DevTaskStage target = requireStage(stageId);
         if (!target.taskId().equals(taskId)) {
             throw DevTaskException.notFound("DEVTASK_STAGE_NOT_FOUND", "阶段不属于该任务");
         }
-        DevTaskStage open = stages.firstOpenStage(taskId)
+        DevTaskStage open = stages.firstOpenStage(taskId, task.testOnly())
                 .orElseThrow(() -> DevTaskException.conflict("DEVTASK_NO_OPEN_STAGE", "没有待执行的阶段"));
         if (!open.id().equals(stageId)) {
             throw DevTaskException.conflict("DEVTASK_STAGE_NOT_CURRENT",
@@ -270,9 +286,19 @@ public class DevTaskService {
                     });
 
             DevTaskStage stage = explicitStage == null
-                    ? stages.firstOpenStage(task.id()).orElseThrow(() ->
+                    ? stages.firstOpenStage(task.id(), fresh.testOnly()).orElseThrow(() ->
                             DevTaskException.conflict("DEVTASK_NO_OPEN_STAGE", "没有待执行的阶段"))
                     : requireStage(explicitStage.id());
+            if (fresh.testOnly()) {
+                if (explicitStage != null && stages.firstOpenStage(task.id(), true)
+                        .filter(open -> open.id().equals(stage.id())).isEmpty()) {
+                    throw DevTaskException.conflict("DEVTASK_STAGE_NOT_CURRENT", "请先完成测试任务的前置阶段");
+                }
+                if (retry && stage.status() != DevTaskStage.Status.BLOCKED
+                        && stage.status() != DevTaskStage.Status.FAILED) {
+                    throw DevTaskException.conflict("DEVTASK_STAGE_STATE_CONFLICT", "只有失败或受阻的阶段可以重试");
+                }
+            }
             if (stage.status() == DevTaskStage.Status.RUNNING
                     || stage.status() == DevTaskStage.Status.WAITING_APPROVAL
                     || stage.status() == DevTaskStage.Status.PASSED
@@ -529,6 +555,9 @@ public class DevTaskService {
             DevTaskStage stage = requireStage(stageId);
             if (!stage.taskId().equals(taskId)) {
                 throw DevTaskException.notFound("DEVTASK_STAGE_NOT_FOUND", "阶段不属于该任务");
+            }
+            if (task.testOnly()) {
+                throw DevTaskException.conflict("DEVTASK_TEST_ONLY_STAGE_REQUIRED", "测试任务的方案、执行和验收阶段不能跳过");
             }
             if (stage.status() == DevTaskStage.Status.RUNNING || stage.status() == DevTaskStage.Status.WAITING_APPROVAL) {
                 throw DevTaskException.conflict("DEVTASK_STAGE_ACTIVE", "阶段正在执行或待审批，不能跳过");

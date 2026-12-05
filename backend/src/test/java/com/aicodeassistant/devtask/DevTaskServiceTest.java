@@ -3,6 +3,7 @@ package com.aicodeassistant.devtask;
 import com.aicodeassistant.config.database.DatabaseResolver;
 import com.aicodeassistant.config.database.SqliteConfig;
 import com.aicodeassistant.config.database.V031_CreateDevTaskSchema;
+import com.aicodeassistant.config.database.V033_AddDevTaskTestOnly;
 import com.aicodeassistant.devtask.DevTask.Kind;
 import com.aicodeassistant.devtask.DevTaskApproval.Type;
 import com.aicodeassistant.devtask.DevTaskStage.StageKey;
@@ -54,6 +55,7 @@ class DevTaskServiceTest {
         var dataSource = sqlite.getProjectDataSource(Path.of("ignored"));
         jdbc = new JdbcTemplate(dataSource);
         new V031_CreateDevTaskSchema(jdbc).execute();
+        new V033_AddDevTaskTestOnly(jdbc).execute();
 
         ObjectMapper mapper = new ObjectMapper();
         workspaces = mock(DevTaskWorkspaceService.class);
@@ -94,6 +96,7 @@ class DevTaskServiceTest {
     @Test
     void createTaskInitializesSixStageTemplateAndDraftStatus() {
         DevTask task = service.createTask("标题", Kind.REQUIREMENT, "需求正文", null, null, null, null, "u");
+        assertThat(task.testOnly()).isFalse();
         assertThat(task.status()).isEqualTo(DevTask.Status.DRAFT);
         List<DevTaskStage> stages = service.stagesOf(task.id());
         assertThat(stages).hasSize(6);
@@ -109,6 +112,79 @@ class DevTaskServiceTest {
                         DevTaskStage.ApprovalPolicy.AUTO, DevTaskStage.ApprovalPolicy.MANUAL);
         assertThat(service.eventsAfter(task.id(), 0, 50))
                 .extracting(DevTaskEvent::type).contains("task_created");
+    }
+
+    @Test
+    void testOnlyUsesThreeRequiredStagesAndEnforcesReviewBeforeExecution() {
+        DevTask task = service.createTask("复测登录", Kind.REQUIREMENT, "确认输入校验", "/tmp/workspace",
+                null, null, null, "u", true);
+        assertThat(task.testOnly()).isTrue();
+        assertThat(task.currentStageKey()).isEqualTo("test_plan");
+        assertThat(service.findTasks(null, null, 10)).containsExactly(task);
+        List<DevTaskStage> stages = service.stagesOf(task.id());
+        assertThat(stages).extracting(DevTaskStage::stageKey)
+                .containsExactly(StageKey.TEST_PLAN, StageKey.TEST_EXECUTION, StageKey.ACCEPTANCE);
+        assertThat(stages).allMatch(DevTaskStage::required);
+        for (DevTaskStage stage : stages) {
+            assertThatThrownBy(() -> service.skipStage(task.id(), stage.id(), "跳过", "u", null))
+                    .isInstanceOf(DevTaskException.class)
+                    .hasFieldOrPropertyWithValue("code", "DEVTASK_TEST_ONLY_STAGE_REQUIRED");
+        }
+        assertThatThrownBy(() -> service.retryStage(task.id(), stages.getFirst().id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_STATE_CONFLICT");
+        assertThatThrownBy(() -> service.retryStage(task.id(), stages.get(1).id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_NOT_CURRENT");
+        DevTaskStage plan = service.startStage(task.id(), "u");
+        assertThat(plan.stageKey()).isEqualTo(StageKey.TEST_PLAN);
+        service.handleStageOutcome(successOutcome(plan.id(), 1, """
+                {"stage":"test_plan","verdict":"done","testCases":[]}
+                """));
+        assertThat(service.requireStage(plan.id()).status()).isEqualTo(Status.WAITING_APPROVAL);
+        assertThatThrownBy(() -> service.startStage(task.id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STATE_CONFLICT");
+        DevTaskApproval review = service.approvalsOf(task.id()).getFirst();
+        service.decideApproval(task.id(), review.id(), true, null, null, "u");
+        DevTaskStage execution = service.startStage(task.id(), stages.get(1).id(), "u");
+        service.handleStageOutcome(successOutcome(execution.id(), 1, """
+                {"stage":"test_execution","verdict":"fail"}
+                """));
+        assertThat(service.requireStage(execution.id()).status()).isEqualTo(Status.FAILED);
+        assertThatThrownBy(() -> service.startStage(task.id(), stages.get(2).id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_NOT_CURRENT");
+        assertThatThrownBy(() -> service.startStage(task.id(), "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_STAGE_STATE_CONFLICT");
+        DevTaskStage retried = service.retryStage(task.id(), execution.id(), "u");
+        assertThat(retried.attemptCount()).isEqualTo(2);
+        service.handleStageOutcome(successOutcome(retried.id(), 2, """
+                {"stage":"test_execution","verdict":"pass"}
+                """));
+        DevTaskStage acceptance = service.startStage(task.id(), stages.get(2).id(), "u");
+        service.handleStageOutcome(successOutcome(acceptance.id(), 1, null));
+        DevTaskApproval completion = service.approvalsOf(task.id()).stream()
+                .filter(approval -> approval.type() == Type.COMPLETION).findFirst().orElseThrow();
+        service.decideApproval(task.id(), completion.id(), true, null, null, "u");
+        assertThat(service.requireTask(task.id()).status()).isEqualTo(DevTask.Status.COMPLETED);
+    }
+
+    @Test
+    void testOnlyRejectsAutoApprovalAtCreationAndUpdate() {
+        assertThatThrownBy(() -> service.createTask("只测", Kind.REQUIREMENT, null, null, null,
+                DevTask.PermissionSetting.AUTO_APPROVE, null, "u", true))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_TEST_ONLY_PERMISSION_REQUIRED");
+        DevTask task = service.createTask("只测", Kind.REQUIREMENT, null, null, null, null, null, "u", true);
+        assertThatThrownBy(() -> service.updateTask(task.id(), null, null, null,
+                DevTask.PermissionSetting.AUTO_APPROVE, null, "u"))
+                .isInstanceOf(DevTaskException.class)
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_TEST_ONLY_PERMISSION_REQUIRED");
+        assertThat(service.requireTask(task.id()).permissionMode()).isEqualTo(DevTask.PermissionSetting.DEFAULT);
+        assertThatThrownBy(() -> service.startStage(task.id(), "u"))
+                .hasFieldOrPropertyWithValue("code", "DEVTASK_WORKSPACE_REQUIRED");
     }
 
     @Test

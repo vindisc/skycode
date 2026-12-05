@@ -48,6 +48,7 @@ export function DevTaskOverviewPanel({ onOpenApproval, onOpenInteraction }: { on
     <section className="rounded-md border border-[var(--v2-border-hairline)] bg-surface2 p-3.5">
       <h2 className="text-15 font-semibold text-t1">{detail.title}</h2>
       <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+        {detail.testOnly && <span className="rounded-full bg-sunken2 px-2 py-0.5 text-t2">测试任务</span>}
         <span className={`rounded-full px-2 py-0.5 ${STATUS_BADGE[detail.status] ?? 'bg-sunken2 text-t3'}`}>
           {DEV_TASK_STATUS_LABELS[detail.status]}
         </span>

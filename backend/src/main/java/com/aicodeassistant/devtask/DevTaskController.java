@@ -72,7 +72,8 @@ public class DevTaskController {
         PermissionSetting mode = "AUTO_APPROVE".equalsIgnoreCase(request.permissionMode())
                 ? PermissionSetting.AUTO_APPROVE : PermissionSetting.DEFAULT;
         DevTask task = service.createTask(request.title(), kind, request.requirement(),
-                request.workspaceRoot(), request.projectId(), mode, request.maxRepairRounds(), "local");
+                request.workspaceRoot(), request.projectId(), mode, request.maxRepairRounds(), "local",
+                Boolean.TRUE.equals(request.testOnly()));
         return ResponseEntity.status(HttpStatus.CREATED).body(view(task, service.stagesOf(task.id())));
     }
 
@@ -99,7 +100,7 @@ public class DevTaskController {
         List<DevTaskSummaryView> views = tasks.stream().limit(pageSize)
                 .map(t -> new DevTaskSummaryView(
                         t.id(), t.title(), t.kind().name().toLowerCase(), t.status().dbValue(),
-                        t.workspaceRoot(), t.currentStageKey(), t.updatedAt().toString()))
+                        t.workspaceRoot(), t.currentStageKey(), t.updatedAt().toString(), t.testOnly()))
                 .toList();
         String nextCursor = null;
         if (hasMore) {
@@ -305,7 +306,7 @@ public class DevTaskController {
                 task.projectRegistered(), task.permissionMode().name(), task.maxRepairRounds(),
                 task.currentStageKey(), task.version(), task.createdAt().toString(),
                 task.updatedAt().toString(),
-                stages.stream().map(this::stageView).toList());
+                stages.stream().map(this::stageView).toList(), task.testOnly());
     }
 
     private StageView stageView(DevTaskStage stage) {
@@ -348,8 +349,8 @@ public class DevTaskController {
 
     public record CreateTaskRequest(String title, String kind, String requirement,
                                     String workspaceRoot, String projectId,
-                                    String permissionMode, Integer maxRepairRounds) {
-        static CreateTaskRequest empty() { return new CreateTaskRequest(null, null, null, null, null, null, null); }
+                                    String permissionMode, Integer maxRepairRounds, Boolean testOnly) {
+        static CreateTaskRequest empty() { return new CreateTaskRequest(null, null, null, null, null, null, null, null); }
     }
 
     public record UpdateTaskRequest(Long version, String title, String requirement,
@@ -368,7 +369,7 @@ public class DevTaskController {
                                              String operationHash, int deliveryGeneration) {}
 
     public record DevTaskSummaryView(String id, String title, String kind, String status,
-                                     String workspaceRoot, String currentStageKey, String updatedAt) {}
+                                     String workspaceRoot, String currentStageKey, String updatedAt, boolean testOnly) {}
 
     public record DevTaskListResponse(List<DevTaskSummaryView> tasks, boolean hasMore, String nextCursor) {}
 
@@ -376,7 +377,7 @@ public class DevTaskController {
                               String status, String workspaceRoot, String projectId,
                               boolean projectRegistered, String permissionMode, int maxRepairRounds,
                               String currentStageKey, long version, String createdAt, String updatedAt,
-                              List<StageView> stages) {}
+                              List<StageView> stages, boolean testOnly) {}
 
     public record StageView(String id, String stageKey, String status, boolean required,
                             String approvalPolicy, int attemptCount, int maxAttempts,

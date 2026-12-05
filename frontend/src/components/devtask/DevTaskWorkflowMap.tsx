@@ -71,12 +71,13 @@ const HY = 728;
 const NW = 128;
 const NH = 44;
 
-export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSelectNode, orientation }: {
+export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSelectNode, orientation, testOnly = false }: {
   stages: DevTaskStageView[];
   selectedNode: SelectedNode | null;
   currentStageKey: string | null;
   onSelectNode: (node: SelectedNode) => void;
   orientation: 'vertical' | 'horizontal';
+  testOnly?: boolean;
 }) {
   const byKey = (key: DevTaskStageView['stageKey']) => stages.find(s => s.stageKey === key);
   const gateDesign = resolveGate(byKey('design'), currentStageKey);
@@ -90,17 +91,21 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
   const isGateSelected = (gateId: string) =>
     selectedNode?.kind === 'gate' && selectedNode.gateId === gateId;
 
-  if (orientation === 'horizontal') {
+  if (orientation === 'horizontal' || testOnly) {
+    const vertical = orientation === 'vertical';
+    const repairText = testOnly
+      ? te && te.repairRound > 0 && (te.status === 'running' ? '正在复测' : '修复后可复测')
+      : repair.label;
     return (
-      <ol className="flex flex-wrap items-stretch gap-1" aria-label="流程步骤">
+      <ol className={vertical ? 'flex flex-col gap-3' : 'flex flex-wrap items-stretch gap-1'} aria-label="流程步骤">
         {stages.map((stage, index) => {
           const selected = isStageSelected(stage);
-          const gate = stage.stageKey === 'design' ? gateDesign
+          const gate = testOnly ? null : stage.stageKey === 'design' ? gateDesign
             : stage.stageKey === 'test_plan' ? gateTestPlan : null;
           const gateSelected = gate && isGateSelected(gate.info.id);
           return (
             <li key={stage.id} className="flex items-center gap-1">
-              {index > 0 && <span aria-hidden className="h-0.5 w-3 shrink-0 rounded bg-[var(--v2-border-hairline)]" />}
+              {index > 0 && !vertical && <span aria-hidden className="h-0.5 w-3 shrink-0 rounded bg-[var(--v2-border-hairline)]" />}
               {gate && (
                 <button
                   type="button"
@@ -120,6 +125,7 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
                 aria-pressed={selected}
                 aria-current={selected ? 'step' : undefined}
                 className={`flex min-h-9 items-center gap-1.5 rounded-sm border px-2 text-13 transition-interactive
+                  ${vertical ? 'w-full justify-between px-3' : ''}
                   ${selected ? 'ring-2 ring-accent2-ring font-medium' : ''}
                   ${stage.status === 'running' ? 'motion-safe:animate-pulse' : ''}
                   ${nodeTextClass(stage.status)}`}
@@ -130,9 +136,9 @@ export function DevTaskWorkflowMap({ stages, selectedNode, currentStageKey, onSe
             </li>
           );
         })}
-        {repair.visible && (
+        {repair.visible && repairText && (
           <li className="flex items-center gap-1 text-[10px] text-errstrong dark:text-err">
-            <span aria-hidden>↻</span>{repair.label}
+            <span aria-hidden>↻</span>{repairText}
           </li>
         )}
       </ol>

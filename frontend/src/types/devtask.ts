@@ -35,6 +35,7 @@ export interface DevTaskSummary {
   id: string;
   title: string;
   kind: DevTaskKind;
+  testOnly?: boolean;
   status: DevTaskStatus;
   workspaceRoot: string | null;
   currentStageKey: string | null;
@@ -45,6 +46,7 @@ export interface DevTaskDetail {
   id: string;
   title: string;
   kind: DevTaskKind;
+  testOnly?: boolean;
   requirement: string | null;
   status: DevTaskStatus;
   workspaceRoot: string | null;

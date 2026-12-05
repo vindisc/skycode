@@ -46,8 +46,14 @@ public class DevTaskStageRepository {
 
     /** 按模板顺序初始化任务阶段实例（幂等：已存在不覆盖）。 */
     public void insertTemplate(String taskId, java.util.Map<DevTaskStage.StageKey, DevTaskStage.ApprovalPolicy> policies) {
+        insertTemplate(taskId, policies, false);
+    }
+
+    public void insertTemplate(String taskId, java.util.Map<DevTaskStage.StageKey, DevTaskStage.ApprovalPolicy> policies,
+                               boolean testOnly) {
         String now = Instant.now().toString();
         for (DevTaskStage.StageKey key : DevTaskStage.StageKey.values()) {
+            if (testOnly && key.ordinal() < DevTaskStage.StageKey.TEST_PLAN.ordinal()) continue;
             DevTaskStage.ApprovalPolicy policy = policies.getOrDefault(key, DevTaskStage.ApprovalPolicy.MANUAL);
             jdbc.update("""
                     INSERT OR IGNORE INTO dev_task_stages
@@ -116,16 +122,17 @@ public class DevTaskStageRepository {
         return jdbc.update(sql.toString(), args.toArray());
     }
 
-    /** 找到第一个未终结阶段（按模板顺序）：pending / running / waiting_approval / blocked。 */
-    public Optional<DevTaskStage> firstOpenStage(String taskId) {
+    /** 按模板顺序找待处理阶段；独立测试任务还需处理失败阶段后才能推进。 */
+    public Optional<DevTaskStage> firstOpenStage(String taskId, boolean includeFailed) {
         List<DevTaskStage> rows = jdbc.query("""
                 SELECT %s FROM dev_task_stages
-                WHERE task_id = ? AND status IN ('pending','running','waiting_approval','blocked')
+                WHERE task_id = ? AND (status IN ('pending','running','waiting_approval','blocked')
+                    OR (? = 1 AND status = 'failed'))
                 ORDER BY CASE stage_key
                     WHEN 'requirement' THEN 1 WHEN 'design' THEN 2 WHEN 'implementation' THEN 3
                     WHEN 'test_plan' THEN 4 WHEN 'test_execution' THEN 5 WHEN 'acceptance' THEN 6 END
                 LIMIT 1
-                """.formatted(SELECT_COLUMNS), ROW_MAPPER, taskId);
+                """.formatted(SELECT_COLUMNS), ROW_MAPPER, taskId, includeFailed ? 1 : 0);
         return rows.isEmpty() ? Optional.empty() : Optional.of(rows.getFirst());
     }
 

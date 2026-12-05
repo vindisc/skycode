@@ -5,6 +5,7 @@ import com.aicodeassistant.config.database.SqliteConfig;
 import com.aicodeassistant.config.database.V002_InitProjectSchema;
 import com.aicodeassistant.config.database.V014_RebuildRunV2Schema;
 import com.aicodeassistant.config.database.V031_CreateDevTaskSchema;
+import com.aicodeassistant.config.database.V033_AddDevTaskTestOnly;
 import com.aicodeassistant.devtask.DevTaskStage.Status;
 import com.aicodeassistant.run.RunExecutionRegistry;
 import com.aicodeassistant.run.RunEnvelopeRepository;
@@ -61,6 +62,7 @@ class DevTaskReconcilerTest {
         jdbc.execute("CREATE TABLE artifact_manifests(id TEXT PRIMARY KEY)");
         new V014_RebuildRunV2Schema(jdbc).execute();
         new V031_CreateDevTaskSchema(jdbc).execute();
+        new V033_AddDevTaskTestOnly(jdbc).execute();
 
         tasks = new DevTaskRepository(jdbc);
         stages = new DevTaskStageRepository(jdbc);
@@ -77,7 +79,7 @@ class DevTaskReconcilerTest {
         DevTask task = tasks.insert(new DevTask("t-rec", "重启恢复用例",
                 DevTask.Kind.DEFECT, null, DevTask.Status.IN_PROGRESS, "/tmp/ws", "p1", true,
                 DevTask.PermissionSetting.DEFAULT, 3, "test_execution", false, 3, "u",
-                Instant.now(), Instant.now(), null, null));
+                Instant.now(), Instant.now(), null, null, false));
         stages.insertTemplate(task.id(), java.util.Map.of());
         DevTaskStage stage = stages.findByTaskAndKey(task.id(), DevTaskStage.StageKey.TEST_EXECUTION)
                 .orElseThrow();
@@ -125,7 +127,7 @@ class DevTaskReconcilerTest {
         DevTask taskA = tasks.insert(new DevTask("t-orphan", "孤儿链接用例",
                 DevTask.Kind.REQUIREMENT, null, DevTask.Status.IN_PROGRESS, "/tmp/ws", null, false,
                 DevTask.PermissionSetting.DEFAULT, 3, "requirement", false, 3, "u",
-                Instant.now(), Instant.now(), null, null));
+                Instant.now(), Instant.now(), null, null, false));
         stages.insertTemplate(taskA.id(), java.util.Map.of());
         DevTaskStage stageA = stages.findByTaskAndKey(taskA.id(), DevTaskStage.StageKey.REQUIREMENT)
                 .orElseThrow();
@@ -138,7 +140,7 @@ class DevTaskReconcilerTest {
         DevTask taskB = tasks.insert(new DevTask("t-normal", "正常链接用例",
                 DevTask.Kind.REQUIREMENT, null, DevTask.Status.IN_PROGRESS, "/tmp/ws", null, false,
                 DevTask.PermissionSetting.DEFAULT, 3, "requirement", false, 3, "u",
-                Instant.now(), Instant.now(), null, null));
+                Instant.now(), Instant.now(), null, null, false));
         stages.insertTemplate(taskB.id(), java.util.Map.of());
         DevTaskStage stageB = stages.findByTaskAndKey(taskB.id(), DevTaskStage.StageKey.REQUIREMENT)
                 .orElseThrow();
@@ -180,7 +182,7 @@ class DevTaskReconcilerTest {
         DevTask task = tasks.insert(new DevTask("t-live", "活动执行用例",
                 DevTask.Kind.REQUIREMENT, null, DevTask.Status.IN_PROGRESS, "/tmp/ws", null, false,
                 DevTask.PermissionSetting.DEFAULT, 3, "requirement", false, 3, "u",
-                Instant.now(), Instant.now(), null, null));
+                Instant.now(), Instant.now(), null, null, false));
         stages.insertTemplate(task.id(), java.util.Map.of());
         DevTaskStage stage = stages.findByTaskAndKey(task.id(), DevTaskStage.StageKey.REQUIREMENT)
                 .orElseThrow();

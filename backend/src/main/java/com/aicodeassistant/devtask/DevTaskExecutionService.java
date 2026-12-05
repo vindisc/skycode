@@ -58,6 +58,7 @@ import java.util.stream.Stream;
 public class DevTaskExecutionService {
 
     private static final Logger log = LoggerFactory.getLogger(DevTaskExecutionService.class);
+    private static final Set<String> TEST_REVIEW_TOOLS = Set.of("Read", "Grep", "Glob", "AskUserQuestion");
     /** Agent 最终回复的结论行（DevTaskStagePrompts 输出契约）。 */
     private static final Pattern RESULT_LINE =
             Pattern.compile("^DEVTASK_RESULT:\\s*(\\{.*\\})\\s*$", Pattern.MULTILINE);
@@ -160,6 +161,11 @@ public class DevTaskExecutionService {
         try (var lease = sessions.acquireBackgroundLease(sessionId)) {
             Path workspace = Path.of(task.workspaceRoot());
             List<Tool> tools = toolRegistry.getEnabledTools();
+            if (task.testOnly()) {
+                boolean executionStage = stage.stageKey() == DevTaskStage.StageKey.TEST_EXECUTION;
+                tools = tools.stream().filter(tool -> TEST_REVIEW_TOOLS.contains(tool.getName())
+                        || (executionStage && "Bash".equals(tool.getName()))).toList();
+            }
 
             SystemPromptConfig promptConfig = SystemPromptConfig.defaults()
                     .withSessionId(sessionId);

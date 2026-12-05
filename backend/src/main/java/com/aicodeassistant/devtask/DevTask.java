@@ -24,7 +24,8 @@ public record DevTask(
         Instant createdAt,
         Instant updatedAt,
         Instant completedAt,
-        Instant cancelledAt) {
+        Instant cancelledAt,
+        boolean testOnly) {
 
     public enum Kind { REQUIREMENT, DEFECT }
 

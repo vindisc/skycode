@@ -56,6 +56,7 @@ export const devTaskApi = {
   create: (input: {
     title: string;
     kind: DevTaskKind;
+    testOnly?: boolean;
     requirement?: string;
     workspaceRoot?: string;
     projectId?: string;

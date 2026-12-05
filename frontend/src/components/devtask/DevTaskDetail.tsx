@@ -171,12 +171,12 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
         /* ── 右栏 ── */
         workflow={(
           <DevTaskWorkflowMap stages={stages} selectedNode={selectedNode}
-                              currentStageKey={detail.currentStageKey}
+                              currentStageKey={detail.currentStageKey} testOnly={detail.testOnly}
                               onSelectNode={onSelectNode} orientation="vertical" />
         )}
         workflowBar={(
           <DevTaskWorkflowMap stages={stages} selectedNode={selectedNode}
-                              currentStageKey={detail.currentStageKey}
+                              currentStageKey={detail.currentStageKey} testOnly={detail.testOnly}
                               onSelectNode={onSelectNode} orientation="horizontal" />
         )}
         /* ── 中央 ── */
@@ -211,7 +211,7 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
                   <Loader2 size={15} className="animate-spin" aria-hidden />正在进行：{DEV_TASK_STAGE_LABELS[runningStage.stageKey]}
                 </span>
               ) : canStart && focusStage ? (
-                <button type="button" disabled={busy || !detail.workspaceRoot} onClick={() => void run('开始阶段', () => devTaskApi.start(detail.id))}
+                  <button type="button" disabled={busy || !detail.workspaceRoot} onClick={() => void run('开始阶段', () => devTaskApi.start(detail.id))}
                         className="panel-control flex min-h-10 items-center gap-1.5 rounded-sm bg-accent2 px-4 text-13 font-medium text-white disabled:opacity-40">
                   {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />}开始：{DEV_TASK_STAGE_LABELS[focusStage.stageKey]}
                 </button>
@@ -246,7 +246,7 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
             )}
 
             {/* 判断焦点：中央统一分支决策卡（是=阶段级 start / 否=理由 skip） */}
-            {selectedGate && (() => {
+            {!detail.testOnly && selectedGate && (() => {
               const info = GATES.find(g => g.id === selectedGate);
               if (!info) return null;
               return (
@@ -258,7 +258,7 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
             })()}
 
             {/* 判断详情：选中可跳过阶段（技术方案/测试方案）时展示其判断状态 */}
-            {selectedStage && (selectedStage.stageKey === 'design' || selectedStage.stageKey === 'test_plan') && (
+            {!detail.testOnly && selectedStage && (selectedStage.stageKey === 'design' || selectedStage.stageKey === 'test_plan') && (
               <GateNotice stage={selectedStage} currentStageKey={detail.currentStageKey} />
             )}
 
@@ -270,6 +270,7 @@ export function DevTaskDetail({ selectedNode, onSelectNode, artifactFocus, onFoc
                 busy={busy || !!runningStage || hasPendingApproval || taskTerminal}
                 focusArtifactId={artifactFocus?.stageId === selectedStage.id ? artifactFocus.artifactId : null}
                 focusNonce={artifactFocus?.stageId === selectedStage.id ? artifactFocus.nonce : 0}
+                testOnly={!!detail.testOnly}
                 onSkip={stageId => {
                   const reason = window.prompt('跳过理由（必填，用于审计）');
                   if (!reason || !reason.trim()) return; // 取消/未填理由：静默返回，不算失败
@@ -322,13 +323,14 @@ function GateNotice({ stage, currentStageKey }: {
 }
 
 /** 阶段工作区：状态行 + 操作 + 产物卡（类型分组、版本区分、支持外部焦点定位展开）。 */
-function StageWorkspace({ stage, busy, focusArtifactId, focusNonce, onSkip, onRetry }: {
+function StageWorkspace({ stage, busy, focusArtifactId, focusNonce, onSkip, onRetry, testOnly }: {
   stage: DevTaskStageView;
   busy: boolean;
   focusArtifactId: string | null;
   focusNonce: number;
   onSkip: (stageId: string) => void;
   onRetry: (stageId: string) => void;
+  testOnly: boolean;
 }) {
   const artifacts = useDevTaskStore(s => s.artifacts);
   const artifactsRefreshing = useDevTaskStore(s => s.artifactsRefreshing);
@@ -352,7 +354,7 @@ function StageWorkspace({ stage, busy, focusArtifactId, focusNonce, onSkip, onRe
       .map(([type, list]) => [type, list.sort((a, b) => b.version - a.version)] as const);
   }, [stageArtifacts]);
 
-  const canSkip = !busy && (stage.status === 'pending' || stage.status === 'failed' || stage.status === 'blocked');
+  const canSkip = !testOnly && !busy && (stage.status === 'pending' || stage.status === 'failed' || stage.status === 'blocked');
   const canRetry = !busy && (stage.status === 'blocked' || stage.status === 'failed');
 
   return (
@@ -391,6 +393,9 @@ function StageWorkspace({ stage, busy, focusArtifactId, focusNonce, onSkip, onRe
       )}
       {stage.skipReason && (
         <p className="mt-2 text-13 text-t3">跳过理由：{stage.skipReason}</p>
+      )}
+      {testOnly && stage.stageKey === 'test_execution' && stage.status === 'failed' && (
+        <p className="mt-2 text-13 text-t2">核对失败证据，修复后点击「重试」复测。</p>
       )}
 
       {artifactsError && (
@@ -538,7 +543,7 @@ function AssociateWorkspaceCard({ disabled, onDone }: { disabled: boolean; onDon
   return (
     <div className="rounded-md border border-warn/40 bg-surface2 p-4">
       <h3 className="text-13 font-semibold text-t2">关联工作区</h3>
-      <p className="mt-1 text-xs text-t3">未关联目录不能开始需求分析。目录可包含多个仓库。</p>
+      <p className="mt-1 text-xs text-t3">先关联目录再开始任务。目录可包含多个仓库。</p>
       <div className="mt-2 flex gap-2">
         <input
           value={path}

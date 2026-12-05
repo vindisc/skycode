@@ -35,7 +35,8 @@ public class DevTaskRepository {
             instant(rs.getString("created_at")),
             instant(rs.getString("updated_at")),
             instant(rs.getString("completed_at")),
-            instant(rs.getString("cancelled_at")));
+            instant(rs.getString("cancelled_at")),
+            rs.getInt("test_only") == 1);
 
     private static Instant instant(String value) {
         return value == null ? null : Instant.parse(value);
@@ -50,14 +51,14 @@ public class DevTaskRepository {
         jdbc.update("""
                 INSERT INTO dev_tasks (id, title, kind, requirement, status, workspace_root, project_id,
                     project_registered, permission_mode, max_repair_rounds, current_stage_key, archived,
-                    version, created_by, created_at, updated_at, completed_at, cancelled_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?)
+                    version, created_by, created_at, updated_at, completed_at, cancelled_at, test_only)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?)
                 """,
                 task.id(), task.title(), task.kind().name().toLowerCase(), task.requirement(),
                 task.status().dbValue(), task.workspaceRoot(), task.projectId(),
                 task.projectRegistered() ? 1 : 0, task.permissionMode().name(), task.maxRepairRounds(),
                 task.currentStageKey(), task.archived() ? 1 : 0, task.createdBy(),
-                now.toString(), now.toString(), null, null);
+                now.toString(), now.toString(), null, null, task.testOnly() ? 1 : 0);
         return findById(task.id()).orElseThrow();
     }
 

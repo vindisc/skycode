@@ -23,13 +23,13 @@ test('订单数量必须是正整数，正常价格不变', () => {
 
 test.skip(!liveUrl || !workspace, '真实回归需显式指定本机服务地址和 Docker 工作区挂载。');
 
-test('真实工作台保留失败证据，并以同一用例重试通过', async ({ page, request }, testInfo) => {
-  test.setTimeout(240_000);
+test('真实测试任务保留失败和复测证据，人工确认后完成', async ({ page, request }, testInfo) => {
+  test.setTimeout(300_000);
   const base = new URL(liveUrl!);
   expect(['127.0.0.1', 'localhost', '[::1]']).toContain(base.hostname);
   const fixture = await mkdtemp(join(workspace!, 'skycode-ui-retry-'));
   const dockerFixture = posix.join(containerRoot, basename(fixture));
-  const title = `异常回归 · 测试失败后重试 · ${basename(fixture)}`;
+  const title = `测试任务回归 · 失败后重试 · ${basename(fixture)}`;
   const sourcePath = join(fixture, 'price.cjs');
   const button = (name: string | RegExp) => page.getByRole('button', { name, exact: typeof name === 'string' });
   const evidence: Array<{ action: string; value: unknown }> = [];
@@ -63,47 +63,49 @@ test('真实工作台保留失败证据，并以同一用例重试通过', async
     await page.addInitScript(() => localStorage.setItem('skycode.workbench.default-view', 'development'));
     await page.goto(base.href);
     await button('开发任务').click();
-    await button('新建任务').click();
-    const dialog = page.getByRole('dialog', { name: '新建开发任务' });
-    await dialog.getByRole('radio', { name: '缺陷', exact: true }).check();
-    await dialog.getByPlaceholder('例：修复登录 60 秒超时问题').fill(title);
-    await dialog.getByPlaceholder('现象、期望、背景；越具体越好').fill(
+    await button('新建测试任务').click();
+    const dialog = page.getByRole('dialog', { name: '新建测试任务', exact: true });
+    await dialog.getByLabel('标题', { exact: true }).fill(title);
+    await dialog.getByLabel('被测范围与预期结果', { exact: true }).fill(
       '这是只读测试岗位验收，不在本任务内修改任何文件。目标：观察外部维护人员修复前后的测试结果。' +
       '数量必须是正整数，0、负数和小数须抛出 RangeError，正常价格不变。' +
       '测试方案只包含一个用例 TC-1，结构化 testCases 的 command 必须是 node --test price.test.cjs，expectedExitCode 为 0。' +
       '测试执行只运行这条严格相同的 Bash 命令，不拼接、不执行额外命令。' +
-      '首轮若失败，必须记录实际失败并结束，由测试员在两个阶段之间单独修复合成夹具。'
+      '首轮若失败，必须记录实际失败并结束，由测试员在两个阶段之间单独修复合成夹具。' +
+      '人工验收只汇总已有的失败和复测证据，无需重新执行命令。'
     );
-    await dialog.getByPlaceholder('/app/workspace/your-project').fill(dockerFixture);
+    await dialog.getByLabel(/^工作区目录/).fill(dockerFixture);
     const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/dev-tasks'
       && response.request().method() === 'POST', { timeout: 15_000 });
     await dialog.getByRole('button', { name: '创建任务' }).click();
     const response = await created;
     expect(response.status()).toBe(201);
-    taskId = ((await response.json()) as DevTaskDetail).id;
-    await save('页面新建任务', taskId);
+    const createdTask = await response.json() as DevTaskDetail;
+    taskId = createdTask.id;
+    const expectedStages = ['test_plan', 'test_execution', 'acceptance'];
+    expect(createdTask.testOnly).toBe(true);
+    expect(createdTask.stages.map(stage => stage.stageKey)).toEqual(expectedStages);
+    const openedTask = await detail();
+    expect(openedTask.testOnly).toBe(true);
+    expect(openedTask.stages.map(stage => stage.stageKey)).toEqual(expectedStages);
+    const startPlan = button(/开始.*测试方案/);
+    await expect(startPlan).toBeEnabled();
+    await expect(button(/需求分析|技术方案|编码实现|跳过/)).toHaveCount(0);
+    await save('页面新建测试任务', { taskId, testOnly: openedTask.testOnly, stages: expectedStages });
+    await screenshot(page, testInfo, 'retry-test-task-created.png');
 
-    // 验证的入口是测试阶段。在页面跳过研发阶段并保留审计理由。
-    for (const [key, label] of [
-      ['requirement', '需求分析'], ['design', '技术方案'], ['implementation', '编码实现'],
-    ] as const) {
-      await button(new RegExp(`^${label}[，, ]`)).last().click();
-      const confirmation = page.waitForEvent('dialog');
-      const click = button('跳过').click();
-      await (await confirmation).accept('隔离回归夹具已准备，直接验证测试计划和复测。');
-      await click;
-      await state(key, 'skipped');
-      await save('页面跳过前置阶段', label);
-    }
-
-    await button(/开始.*测试方案/).click();
+    await startPlan.click();
     await state('test_plan', 'waiting_approval');
     const plan = (await artifacts()).find(artifact => artifact.artifactType === 'test_plan_structured');
     expect(plan?.content).toBeTruthy();
     expect(JSON.parse(plan!.content!).testCases).toEqual([
       expect.objectContaining({ id: 'TC-1', command, expectedExitCode: 0 }),
     ]);
-    await button('确认方案并开始测试').click();
+    const approvals = page.locator('#devtask-approvals');
+    await expect(approvals.locator('details[open] article')).toContainText('TC-1');
+    await approvals.getByRole('button', { name: '确认方案并开始测试', exact: true }).click();
+    await state('test_execution', 'running');
+    await save('确认测试方案后自动开测', 'test_execution');
 
     await approveTestCommand(page);
     await state('test_execution', 'failed');
@@ -118,7 +120,10 @@ test('真实工作台保留失败证据，并以同一用例重试通过', async
 
     await writeFile(sourcePath, repaired);
     expect(independentTest().status).toBe(0);
+    const retried = page.waitForResponse(response => response.request().method() === 'POST'
+      && /\/api\/dev-tasks\/[^/]+\/stages\/[^/]+\/retry$/.test(new URL(response.url()).pathname));
     await button('重试').click();
+    expect((await retried).status()).toBe(200);
     await approveTestCommand(page);
     await state('test_execution', 'passed');
 
@@ -141,6 +146,22 @@ test('真实工作台保留失败证据，并以同一用例重试通过', async
     expect(await readFile(join(fixture, 'price.test.cjs'), 'utf8')).toBe(testFile);
     await save('页面重试通过且保留首轮证据', traces);
     await screenshot(page, testInfo, 'retry-passed-with-history.png');
+
+    await button(/开始.*人工验收/).click();
+    await state('acceptance', 'waiting_approval', 70_000);
+    await expect(approvals.getByText('验收汇总', { exact: true })).toBeVisible();
+    await expect(approvals.locator('details[open] article')).toContainText('TC-1');
+    await approvals.getByText('最近一次测试执行证据', { exact: true }).click();
+    const reviewedRecord = approvals.getByRole('list', { name: '测试用例执行记录' });
+    await expect(reviewedRecord).toContainText('TC-1');
+    await expect(reviewedRecord.getByText('通过', { exact: true })).toBeVisible();
+    await screenshot(page, testInfo, 'retry-acceptance-materials.png');
+    await approvals.getByRole('button', { name: '确认完成', exact: true }).click();
+    await expect.poll(async () => (await detail()).status).toBe('completed');
+    await expect(button('归档任务')).toBeVisible();
+    expect((await detail()).stages.map(stage => stage.status)).toEqual(['passed', 'passed', 'passed']);
+    await save('审阅材料并人工确认完成', 'completed');
+    await screenshot(page, testInfo, 'retry-task-completed.png');
   } finally {
     await rm(fixture, { recursive: true, force: true });
   }
