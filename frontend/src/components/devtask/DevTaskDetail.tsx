@@ -953,7 +953,7 @@ function SecondaryTabs({ activeTab, onTabChange }: {
 function ArtifactContent({ artifact }: { artifact: DevTaskArtifactView }) {
   const { contentType: type, artifactType } = artifact;
   let value = artifact.content ?? '';
-  if (artifactType === 'test_case_trace') return <DevTaskTestCaseTrace value={value} />;
+  if (artifactType === 'test_case_trace') return <DevTaskTestCaseTrace artifact={artifact} />;
   if (type === 'markdown' || type === 'text/markdown') {
     return (
       <article className="prose prose-sm dark:prose-invert min-w-0 max-w-none [overflow-wrap:anywhere] [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_img]:max-w-full">

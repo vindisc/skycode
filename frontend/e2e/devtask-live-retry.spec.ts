@@ -1,4 +1,4 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join, posix } from 'node:path';
@@ -23,10 +23,11 @@ test('订单数量必须是正整数，正常价格不变', () => {
 
 test.skip(!liveUrl || !workspace, '真实回归需显式指定本机服务地址和 Docker 工作区挂载。');
 
-test('真实测试任务保留失败和复测证据，人工确认后完成', async ({ page, request }, testInfo) => {
+test('真实测试任务可复制缺陷草稿，复测后保留两轮证据', async ({ page, request }, testInfo) => {
   test.setTimeout(300_000);
   const base = new URL(liveUrl!);
   expect(['127.0.0.1', 'localhost', '[::1]']).toContain(base.hostname);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base.origin });
   const fixture = await mkdtemp(join(workspace!, 'skycode-ui-retry-'));
   const dockerFixture = posix.join(containerRoot, basename(fixture));
   const title = `测试任务回归 · 失败后重试 · ${basename(fixture)}`;
@@ -117,6 +118,28 @@ test('真实测试任务保留失败和复测证据，人工确认后完成', as
     expect(await readFile(join(fixture, 'price.test.cjs'), 'utf8')).toBe(testFile);
     await save('页面首轮失败', { id: 'TC-1', exitCode: 1 });
     await screenshot(page, testInfo, 'retry-first-failed.png');
+    const firstDraft = await openDefectDraft(firstRecord);
+    await expect(draftField(firstDraft, '复现步骤')).toContainText(command);
+    await expect(draftField(firstDraft, '预期结果')).toContainText('预期退出码 0');
+    await expect(draftField(firstDraft, '实际结果')).toContainText('第 1 次执行记录的实际退出码为 1');
+    const originalEvidence = draftField(firstDraft, '执行证据');
+    await expect(originalEvidence).toContainText(taskId);
+    await expect(originalEvidence).toContainText('TC-1');
+    await expect(originalEvidence).toContainText('第 1 次');
+    await expect(draftField(firstDraft, '复测情况')).toContainText('暂无后续复测记录');
+    await firstDraft.getByRole('button', { name: '复制 Markdown', exact: true }).click();
+    await expect(firstDraft.getByRole('status')).toContainText('已复制缺陷草稿');
+    const markdown = await page.evaluate(() => navigator.clipboard.readText());
+    expect(markdown).toContain('## 复现步骤');
+    expect(markdown).toContain('## 预期结果');
+    expect(markdown).toContain('## 实际结果');
+    expect(markdown).toContain('## 执行证据');
+    expect(markdown).toContain('TC-1');
+    expect(markdown).toContain(command);
+    expect(markdown).toContain(taskId);
+    expect(markdown).toContain('第 1 次执行记录的实际退出码为 1');
+    await save('复制首轮缺陷草稿', markdown);
+    await screenshot(page, testInfo, 'retry-first-defect-draft.png');
 
     await writeFile(sourcePath, repaired);
     expect(independentTest().status).toBe(0);
@@ -136,6 +159,12 @@ test('真实测试任务保留失败和复测证据，人工确认后完成', as
     await expect(retryRecords).toHaveCount(2);
     await expect(retryRecords.last().getByText('失败', { exact: true })).toBeVisible();
     await expect(retryRecords.last()).toContainText('TC-1');
+    await expect(latestRecord.locator('summary').getByText('缺陷草稿', { exact: true })).toHaveCount(0);
+    const historicalDraft = await openDefectDraft(retryRecords.last());
+    await expect(draftField(historicalDraft, '实际结果')).toContainText('第 1 次执行记录的实际退出码为 1');
+    await expect(draftField(historicalDraft, '执行证据')).toContainText('第 1 次');
+    await expect(draftField(historicalDraft, '复测情况')).toContainText('第 2 次复测通过，实际退出码 0');
+    await screenshot(page, testInfo, 'retry-defect-draft-with-retest.png');
     const traces = (await artifacts()).filter(artifact => artifact.artifactType === 'test_case_trace')
       .map(artifact => JSON.parse(artifact.content!))
       .sort((first, second) => first.attempt - second.attempt);
@@ -166,6 +195,18 @@ test('真实测试任务保留失败和复测证据，人工确认后完成', as
     await rm(fixture, { recursive: true, force: true });
   }
 });
+
+async function openDefectDraft(record: Locator) {
+  const draft = record.locator('details').filter({ has: record.page().locator('summary', { hasText: /^缺陷草稿$/ }) });
+  await expect(draft.locator('summary')).toBeVisible();
+  if (await draft.getAttribute('open') === null) await draft.locator('summary').click();
+  await expect(draft).toHaveAttribute('open', '');
+  return draft;
+}
+
+function draftField(draft: Locator, label: string) {
+  return draft.locator('dt', { hasText: new RegExp(`^${label}$`) }).locator('..').locator('dd');
+}
 
 async function approveTestCommand(page: Page) {
   const review = page.getByLabel('待授权的完整命令');

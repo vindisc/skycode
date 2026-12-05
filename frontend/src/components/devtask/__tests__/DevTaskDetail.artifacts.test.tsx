@@ -253,14 +253,37 @@ describe('DevTaskDetail 产物区', () => {
     expect(currentCase.queryByRole('img')).not.toBeInTheDocument();
     expect(currentCases.getByText('受阻')).toBeInTheDocument();
     expect(currentCases.getByText('未执行')).toBeInTheDocument();
+    expect(currentCases.queryByText('缺陷草稿', { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText('修改前断言失败')).not.toBeInTheDocument();
 
     fireEvent.click(document.getElementById('devtask-artifact-trace-1')!.querySelector('button')!);
     const previousCases = within(screen.getAllByRole('list', { name: '测试用例执行记录' })[1]);
-    expect(previousCases.getByText(rule)).toBeInTheDocument();
+    expect(previousCases.getAllByText(rule)[0]).toBeVisible();
     expect(previousCases.getByText('失败')).toBeInTheDocument();
     expect(previousCases.getByText('实际退出码').nextElementSibling).toHaveTextContent('1');
     expect(previousCases.getByText('修改前断言失败')).toBeInTheDocument();
+    const draft = previousCases.getByText('缺陷草稿', { exact: true }).closest('details')!;
+    draft.open = true;
+    expect(within(draft).getByText('第 1 次执行记录的实际退出码为 1。')).toBeVisible();
+    expect(within(draft).getByText('第 2 次复测通过，实际退出码 0。')).toBeVisible();
+  });
+
+  it('同编号但业务规则不同的历史用例不会被当成原缺陷已通过复测', () => {
+    const sample = { id: 'TC-1', command: 'npm test', expectedExitCode: 0 };
+    const original = traceArtifact(1, JSON.stringify({ schemaVersion: 1, attempt: 1, cases: [
+      { ...sample, rule: '空输入时报错', status: 'failed', exitCode: 1 },
+    ] }));
+    const changed = traceArtifact(2, JSON.stringify({ schemaVersion: 1, attempt: 2, cases: [
+      { ...sample, rule: '非空输入时返回结果', status: 'passed', exitCode: 0 },
+    ] }));
+    useDevTaskStore.setState({ artifacts: [changed, original] });
+    render(<Harness />);
+    fireEvent.click(within(screen.getByLabelText('流程步骤')).getByRole('button', { name: /测试执行/ }));
+    fireEvent.click(document.getElementById('devtask-artifact-trace-1')!.querySelector('button')!);
+    const draft = screen.getByText('缺陷草稿', { exact: true }).closest('details')!;
+    draft.open = true;
+    expect(within(draft).getByText('暂无后续复测记录。')).toBeVisible();
+    expect(within(draft).queryByText(/复测通过/)).not.toBeInTheDocument();
   });
 
   it('资料历史可打开旧格式用例记录并查看原文', () => {
